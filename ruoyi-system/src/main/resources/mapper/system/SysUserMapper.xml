@@ -67,6 +67,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 		<if test="userName != null and userName != ''">
 			AND u.user_name like concat('%', #{userName}, '%')
 		</if>
+        <if test="nickName != null and nickName != ''">
+            AND u.nick_name like concat('%', #{nickName}, '%')
+        </if>
 		<if test="status != null and status != ''">
 			AND u.status = #{status}
 		</if>
@@ -142,8 +145,34 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 	<select id="checkEmailUnique" parameterType="String" resultMap="SysUserResult">
 		select user_id, email from sys_user where email = #{email} and del_flag = '0' limit 1
 	</select>
-	
-	<insert id="insertUser" parameterType="SysUser" useGeneratedKeys="true" keyProperty="userId">
+    <select id="listParams" parameterType="map" resultType="com.ruoyi.common.core.domain.entity.SysUser">
+        select *
+        from sys_user
+        <where>
+            <if test="params.ids != null and params.ids.size() > 0">
+                and user_id in
+                <foreach item="id" collection="params.ids" separator="," open="(" close=")">
+                    #{id}
+                </foreach>
+            </if>
+            <if test="params.nickName != null and params.nickName != ''">
+                and nick_name like concat('%', #{params.nickName}, '%')
+            </if>
+        </where>
+        order by create_time desc
+        <if test="page != null and page.pageNum != null and page.pageSize != null">
+            limit #{params.offset}, #{params.pageSize}
+        </if>
+    </select>
+    <select id="likeByName" resultType="com.ruoyi.common.core.domain.entity.SysUser">
+        select *
+        from sys_user
+        where nick_name like concat('%', #{nickName}, '%')
+        order by create_time desc
+    </select>
+
+
+    <insert id="insertUser" parameterType="SysUser" useGeneratedKeys="true" keyProperty="userId">
  		insert into sys_user(
  			<if test="userId != null and userId != 0">user_id,</if>
  			<if test="deptId != null and deptId != 0">dept_id,</if>

@@ -5,6 +5,10 @@ import java.util.Date;
 import java.util.List;
 import java.util.stream.Collectors;
 import javax.validation.Validator;
+
+import cn.hutool.db.Page;
+import com.ruoyi.common.query.PageQuery;
+import com.ruoyi.system.domain.query.UserQueryParam;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -561,5 +565,10 @@ public class SysUserServiceImpl implements ISysUserService
             successMsg.insert(0, "恭喜您，数据已全部导入成功！共 " + successNum + " 条，数据如下：");
         }
         return successMsg.toString();
+    }
+
+    @Override
+    public List<SysUser> listParams(UserQueryParam userQueryParam, PageQuery page) {
+        return userMapper.listParams(userQueryParam,page);
     }
 }

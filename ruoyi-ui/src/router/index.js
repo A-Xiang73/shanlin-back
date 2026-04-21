@@ -161,6 +161,26 @@ export const dynamicRoutes = [
         meta: { title: '修改生成配置', activeMenu: '/tool/gen' }
       }
     ]
+  },
+  {
+    path: '/system/warehouse',
+    component: Layout,
+    hidden: true,
+    permissions: ['system:warehouse:list'],
+    children: [
+      {
+        path: 'detail/:id(\\d+)',
+        component: () => import('@/views/system/warehouse/detail'),
+        name: 'WarehouseDetail',
+        meta: { title: '仓库详情', noCache: true, activeMenu: '/system/warehouse' }
+      },
+      {
+        path: 'logs/:id(\\d+)',
+        component: () => import('@/views/system/warehouse/loglist'),
+        name: 'WarehouseLogList',
+        meta: { title: '操作日志', noCache: true, activeMenu: '/system/warehouse' }
+      }
+    ]
   }
 ]
 

@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * Tree基类
- * 
+ *
  * @author ruoyi
  */
 public class TreeEntity extends BaseEntity
@@ -15,11 +15,11 @@ public class TreeEntity extends BaseEntity
     /** 父菜单名称 */
     private String parentName;
 
-    /** 父菜单ID */
-    private Long parentId;
-
     /** 显示顺序 */
     private Integer orderNum;
+
+    /** 父菜单ID */
+    private Long parentId;
 
     /** 祖级列表 */
     private String ancestors;
@@ -67,13 +67,14 @@ public class TreeEntity extends BaseEntity
         this.ancestors = ancestors;
     }
 
-    public List<?> getChildren()
-    {
-        return children;
-    }
 
-    public void setChildren(List<?> children)
+
+    public void setChildren(List<TreeEntity> children)
     {
         this.children = children;
+    }
+
+    public List<?> getChildren() {
+        return children;
     }
 }

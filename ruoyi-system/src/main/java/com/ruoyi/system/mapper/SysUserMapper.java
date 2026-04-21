@@ -2,6 +2,9 @@ package com.ruoyi.system.mapper;
 
 import java.util.Date;
 import java.util.List;
+
+import com.ruoyi.common.query.PageQuery;
+import com.ruoyi.system.domain.query.UserQueryParam;
 import org.apache.ibatis.annotations.Param;
 import com.ruoyi.common.core.domain.entity.SysUser;
 
@@ -144,4 +147,8 @@ public interface SysUserMapper
      * @return 结果
      */
     public SysUser checkEmailUnique(String email);
+
+    List<SysUser> listParams(@Param("params") UserQueryParam userQueryParam, @Param("page") PageQuery page);
+
+    List<SysUser> likeByName(@Param("nickName") String nickName);
 }
