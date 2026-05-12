@@ -53,6 +53,9 @@ public class SysUser extends BaseEntity
     /** 用户头像 */
     private String avatar;
 
+    /** 当前所属地区编码 */
+    private String regionCode;
+
     /** 密码 */
     private String password;
 
@@ -199,6 +202,16 @@ public class SysUser extends BaseEntity
     public void setAvatar(String avatar)
     {
         this.avatar = avatar;
+    }
+
+    public String getRegionCode()
+    {
+        return regionCode;
+    }
+
+    public void setRegionCode(String regionCode)
+    {
+        this.regionCode = regionCode;
     }
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
