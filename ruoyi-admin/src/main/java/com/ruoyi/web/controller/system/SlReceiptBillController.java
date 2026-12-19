@@ -11,6 +11,7 @@ import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
+import com.ruoyi.system.domain.vo.TicketReminderDashboardVo;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -76,6 +77,16 @@ public class SlReceiptBillController extends BaseController {
     @PostMapping
     public AjaxResult add(@RequestBody SlReceiptBill slReceiptBill) {
         return toAjax(slReceiptBillService.insertSlReceiptBill(slReceiptBill));
+    }
+
+    /**
+     * 批量新增收据单
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:add')")
+    @Log(title = "收据单批量登记", businessType = BusinessType.INSERT)
+    @PostMapping("/batch")
+    public AjaxResult batchAdd(@RequestBody List<SlReceiptBill> slReceiptBills) {
+        return toAjax(slReceiptBillService.insertSlReceiptBills(slReceiptBills));
     }
 
     /**
@@ -145,5 +156,14 @@ public class SlReceiptBillController extends BaseController {
     public AjaxResult deliverGroup(@PathVariable Long recordId) {
         List<BillGroupVo> vos = slReceiptBillService.deliverGroup(recordId);
         return success(vos);
+    }
+
+    /**
+     * 首页票据提醒。
+     */
+    @GetMapping("/reminders")
+    public AjaxResult reminders() {
+        TicketReminderDashboardVo vo = slReceiptBillService.ticketReminders();
+        return success(vo);
     }
 }

@@ -34,6 +34,15 @@ export function addBill(data) {
   })
 }
 
+// 批量新增收据单
+export function addBatchBill(data) {
+  return request({
+    url: '/system/bill/batch',
+    method: 'post',
+    data: data
+  })
+}
+
 // 修改收据单
 export function updateBill(data) {
   return request({
@@ -82,5 +91,12 @@ export function batchSettle(data) {
     url: '/system/bill/batchSettle',
     method: 'post',
     data: data
+  })
+}
+
+export function ticketReminders() {
+  return request({
+    url: '/system/bill/reminders',
+    method: 'get'
   })
 }

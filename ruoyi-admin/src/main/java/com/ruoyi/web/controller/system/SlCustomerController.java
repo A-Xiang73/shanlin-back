@@ -6,6 +6,7 @@ import javax.servlet.http.HttpServletResponse;
 import com.ruoyi.common.query.PageQuery;
 import com.ruoyi.system.domain.query.req.BasePageQuery;
 import com.ruoyi.system.domain.vo.StatisticsCustomerDataVo;
+import com.ruoyi.system.domain.vo.StatisticsCustomerMonthlyVo;
 import com.ruoyi.system.domain.vo.StatisticsCustomerVo;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -137,5 +138,15 @@ public class SlCustomerController extends BaseController
         query.setPageSize(99999);
         StatisticsCustomerDataVo statisticsCustomerVo = slCustomerService.statisticsTotal(query);
         return success(statisticsCustomerVo);
+    }
+
+    /**
+     * 商家按月份对账明细。
+     */
+    @GetMapping("/statistics/monthly/{customerId}")
+    public AjaxResult statisticsMonthly(@PathVariable("customerId") Long customerId)
+    {
+        List<StatisticsCustomerMonthlyVo> rows = slCustomerService.statisticsMonthly(customerId);
+        return success(rows);
     }
 }

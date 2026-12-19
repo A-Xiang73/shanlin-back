@@ -14,6 +14,7 @@ import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
+import com.ruoyi.system.domain.vo.TicketReminderDashboardVo;
 import org.apache.ibatis.annotations.Param;
 import org.apache.poi.ss.formula.functions.T;
 
@@ -47,6 +48,14 @@ public interface ISlReceiptBillService
      * @return 结果
      */
     public int insertSlReceiptBill(SlReceiptBill slReceiptBill);
+
+    /**
+     * 批量新增收据单
+     *
+     * @param slReceiptBills 收据单列表
+     * @return 结果
+     */
+    public int insertSlReceiptBills(List<SlReceiptBill> slReceiptBills);
 
     /**
      * 修改收据单
@@ -83,4 +92,6 @@ public interface ISlReceiptBillService
     List<BillGroupVo> deliverGroup(Long recordId);
 
     void batchSettle(BillSettledReq req);
+
+    TicketReminderDashboardVo ticketReminders();
 }

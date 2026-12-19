@@ -122,6 +122,39 @@
           新增
         </el-button>
       </el-col>
+      <el-col :span="1.5" v-if="editingRowCount > 0">
+        <el-button
+          type="primary"
+          icon="el-icon-check"
+          size="mini"
+          :loading="inlineBatchSaving"
+          @click="handleSaveAllInline"
+        >
+          全部保存 ({{ editingRowCount }})
+        </el-button>
+      </el-col>
+      <el-col :span="1.5" v-if="editingRowCount > 0">
+        <el-button
+          plain
+          icon="el-icon-close"
+          size="mini"
+          @click="handleCancelAllInline"
+        >
+          取消编辑
+        </el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button
+          type="success"
+          plain
+          icon="el-icon-document-add"
+          size="mini"
+          @click="handleBatchAdd"
+          v-hasPermi="['system:bill:add']"
+        >
+          批量登记
+        </el-button>
+      </el-col>
       <!-- <el-col :span="1.5">
         <el-button
           type="success"
@@ -218,41 +251,187 @@
     <el-table
       v-loading="loading"
       :data="billList"
+      :row-key="getRowKey"
+      :row-class-name="tableRowClassName"
+      border
+      class="bill-inline-table"
       @selection-change="handleSelectionChange"
+      @sort-change="handleSortChange"
+      @row-dblclick="handleRowDblClick"
     >
-      <el-table-column type="selection" width="55" align="center" />
+      <el-table-column
+        type="selection"
+        width="48"
+        align="center"
+        :selectable="isRowSelectable"
+      />
       <el-table-column
         label="日期"
         align="center"
         prop="date"
-        width="180"
+        width="155"
         sortable="custom"
-        @sort-change="handleSortChange"
       >
         <template slot-scope="scope">
-          <span>{{ parseTime(scope.row.date, "{y}-{m}-{d}") }}</span>
+          <el-date-picker
+            v-if="scope.row._editing"
+            v-model="scope.row._editData.date"
+            type="date"
+            value-format="yyyy-MM-dd"
+            placeholder="选择日期"
+            size="mini"
+            style="width: 100%"
+          />
+          <span v-else>{{ parseTime(scope.row.date, "{y}-{m}-{d}") }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="收据编号" align="center" prop="receiptNo" />
+      <el-table-column
+        label="收据编号"
+        align="center"
+        prop="receiptNo"
+        min-width="150"
+        show-overflow-tooltip
+      >
+        <template slot-scope="scope">
+          <span v-if="scope.row._isNew" class="inline-placeholder-text">
+            保存后自动生成
+          </span>
+          <span v-else>{{ scope.row.receiptNo }}</span>
+        </template>
+      </el-table-column>
       <el-table-column
         label="开票人名称"
         align="center"
         prop="invoiceUserName"
-      />
-      <el-table-column label="客户名称" align="center" prop="customerName" />
-      <!-- 新增地区列 -->
-      <el-table-column label="地区" align="center" prop="regionName" />
+        min-width="130"
+      >
+        <template slot-scope="scope">
+          <el-select
+            v-if="scope.row._editing"
+            v-model="scope.row._editData.invoiceUserId"
+            placeholder="选择开票人"
+            filterable
+            clearable
+            size="mini"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="user in userList"
+              :key="user.userId"
+              :label="user.nickName"
+              :value="user.userId"
+            />
+          </el-select>
+          <span v-else>{{ scope.row.invoiceUserName }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column
+        label="客户名称"
+        align="center"
+        prop="customerName"
+        min-width="175"
+      >
+        <template slot-scope="scope">
+          <el-select
+            v-if="scope.row._editing"
+            v-model="scope.row._editData.customerId"
+            placeholder="选择客户"
+            filterable
+            clearable
+            size="mini"
+            style="width: 100%"
+            @change="handleInlineCustomerChange(scope.row, $event)"
+          >
+            <el-option
+              v-for="customer in customerList"
+              :key="customer.id"
+              :label="customer.name"
+              :value="customer.id"
+            />
+          </el-select>
+          <span v-else>{{ scope.row.customerName }}</span>
+        </template>
+      </el-table-column>
+      <!-- 地区列 -->
+      <el-table-column
+        label="地区"
+        align="center"
+        prop="regionName"
+        min-width="155"
+      >
+        <template slot-scope="scope">
+          <el-cascader
+            v-if="scope.row._editing"
+            v-model="scope.row._editData.regionCode"
+            :options="areaOptions"
+            :props="areaProps"
+            :show-all-levels="false"
+            placeholder="选择地区"
+            filterable
+            clearable
+            size="mini"
+            style="width: 100%"
+          />
+          <span v-else>{{ scope.row.regionName }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="票数" align="center" prop="ticketCount" width="90">
+        <template slot-scope="scope">
+          <el-input-number
+            v-if="scope.row._editing"
+            v-model="scope.row._editData.ticketCount"
+            :min="1"
+            :step="1"
+            :controls="false"
+            size="mini"
+            style="width: 100%"
+            @keyup.enter.native="handleSaveInlineRow(scope.row)"
+            @keyup.esc.native="handleCancelInlineRow(scope.row)"
+          />
+          <span v-else>{{ scope.row.ticketCount }}</span>
+        </template>
+      </el-table-column>
       <el-table-column
         label="金额"
         align="center"
         prop="amount"
+        width="120"
         sortable="custom"
-        @sort-change="handleSortChange"
-      />
-      <el-table-column label="票数" align="center" prop="ticketCount" />
+      >
+        <template slot-scope="scope">
+          <el-input
+            v-if="scope.row._editing"
+            v-model="scope.row._editData.amount"
+            placeholder="金额"
+            size="mini"
+            @keyup.enter.native="handleSaveInlineRow(scope.row)"
+            @keyup.esc.native="handleCancelInlineRow(scope.row)"
+          />
+          <span v-else>{{ scope.row.amount }}</span>
+        </template>
+      </el-table-column>
 
-      <el-table-column label="单据类型" align="center" prop="receiptTypeName" />
-      <el-table-column label="是否销账" align="center">
+      <el-table-column
+        label="单据类型"
+        align="center"
+        prop="receiptTypeName"
+        width="105"
+      >
+        <template slot-scope="scope">
+          <el-select
+            v-if="scope.row._editing"
+            v-model="scope.row._editData.receiptType"
+            placeholder="类型"
+            size="mini"
+            style="width: 100%"
+          >
+            <el-option label="收单" :value="0" />
+            <el-option label="退单" :value="1" />
+          </el-select>
+          <span v-else>{{ scope.row.receiptTypeName }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="是否销账" align="center" width="95">
         <template slot-scope="scope">
           <el-tag
             :type="
@@ -278,10 +457,61 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="交票时间" align="center" prop="outTicketTime" />
-      <el-table-column label="图片" align="center" prop="img">
+      <el-table-column
+        label="交票时间"
+        align="center"
+        prop="outTicketTime"
+        width="115"
+      />
+      <el-table-column label="图片" align="center" prop="img" width="115">
         <template slot-scope="scope">
+          <div v-if="scope.row._editing" class="inline-img-cell">
+            <el-popover
+              placement="left"
+              title="管理图片（最多5张）"
+              width="340"
+              trigger="click"
+            >
+              <el-upload
+                :action="uploadUrl"
+                :headers="uploadHeaders"
+                :file-list="scope.row._fileList"
+                list-type="picture-card"
+                :before-upload="beforeUpload"
+                :on-exceed="handleExceed"
+                :on-preview="handlePictureCardPreview"
+                :on-success="
+                  (res, file, list) =>
+                    handleInlineUploadSuccess(scope.row, res, file, list)
+                "
+                :on-remove="
+                  (file, list) => handleInlineRemoveImage(scope.row, file, list)
+                "
+                :limit="5"
+                multiple
+                class="inline-upload-popover"
+              >
+                <i class="el-icon-plus"></i>
+              </el-upload>
+              <div slot="reference" class="inline-img-trigger">
+                <img
+                  v-if="scope.row._editData.img"
+                  :src="getImageUrl(scope.row._editData.img)"
+                  class="inline-img-thumb"
+                  alt="缩略图"
+                />
+                <el-button type="text" size="mini" icon="el-icon-upload2">
+                  {{
+                    scope.row._editData.img
+                      ? "图片(" + getImageList(scope.row._editData.img).length + ")"
+                      : "上传"
+                  }}
+                </el-button>
+              </div>
+            </el-popover>
+          </div>
           <el-popover
+            v-else
             placement="right"
             title="图片预览"
             width="400"
@@ -319,78 +549,84 @@
           </el-popover>
         </template>
       </el-table-column>
-      <el-table-column label="备注" align="center" prop="remark" />
+      <el-table-column label="备注" align="center" prop="remark" min-width="150">
+        <template slot-scope="scope">
+          <el-input
+            v-if="scope.row._editing"
+            v-model="scope.row._editData.remark"
+            placeholder="请输入备注"
+            size="mini"
+            @keyup.enter.native="handleSaveInlineRow(scope.row)"
+            @keyup.esc.native="handleCancelInlineRow(scope.row)"
+          />
+          <span v-else>{{ scope.row.remark }}</span>
+        </template>
+      </el-table-column>
       <el-table-column
         label="操作"
         align="center"
+        width="180"
+        fixed="right"
         class-name="small-padding fixed-width"
       >
         <template slot-scope="scope">
-          <el-button
-            size="mini"
-            type="text"
-            icon="el-icon-edit"
-            @click="handleUpdate(scope.row)"
-            v-hasPermi="['system:bill:edit']"
-          >
-            修改
-          </el-button>
-
-          <!-- 状态为0（未交票）时显示交票按钮 -->
-          <!-- <el-button
-            v-if="scope.row.status === 0"
-            size="mini"
-            type="text"
-            icon="el-icon-document-checked"
-            @click="handleDelivery(scope.row)"
-            v-hasPermi="['system:bill:edit']"
-          >
-            交票
-          </el-button> -->
-
-          <!-- 状态为1（已交票）时显示结算和取消交票按钮 -->
-          <!-- <template v-else-if="scope.row.status === 1">
+          <template v-if="scope.row._editing">
             <el-button
               size="mini"
               type="text"
               icon="el-icon-check"
-              @click="handleSettlement(scope.row)"
-              v-hasPermi="['system:bill:edit']"
+              :loading="scope.row._saving"
+              @click="handleSaveInlineRow(scope.row)"
             >
-              结算
+              保存
             </el-button>
             <el-button
               size="mini"
               type="text"
-              icon="el-icon-refresh-left"
-              @click="handleCancelDelivery(scope.row)"
+              icon="el-icon-copy-document"
+              @click="handleCopyRow(scope.row, scope.$index)"
+              v-hasPermi="['system:bill:add']"
+            >
+              复制
+            </el-button>
+            <el-button
+              size="mini"
+              type="text"
+              icon="el-icon-close"
+              @click="handleCancelInlineRow(scope.row)"
+            >
+              取消
+            </el-button>
+          </template>
+          <template v-else>
+            <el-button
+              size="mini"
+              type="text"
+              icon="el-icon-edit"
+              @click="handleUpdate(scope.row)"
               v-hasPermi="['system:bill:edit']"
             >
-              取消交票
+              修改
             </el-button>
-          </template> -->
-
-          <!-- 状态为2（已结算）时显示取消结算按钮 -->
-          <!-- <el-button
-            v-if="scope.row.status === 2"
-            size="mini"
-            type="text"
-            icon="el-icon-refresh-left"
-            @click="handleCancelSettlement(scope.row)"
-            v-hasPermi="['system:bill:edit']"
-          >
-            取消结算
-          </el-button> -->
-
-          <el-button
-            size="mini"
-            type="text"
-            icon="el-icon-delete"
-            @click="handleDelete(scope.row)"
-            v-hasPermi="['system:bill:remove']"
-          >
-            删除
-          </el-button>
+            <el-button
+              size="mini"
+              type="text"
+              icon="el-icon-copy-document"
+              @click="handleCopyRow(scope.row, scope.$index)"
+              v-hasPermi="['system:bill:add']"
+            >
+              复制
+            </el-button>
+            <el-button
+              size="mini"
+              type="text"
+              icon="el-icon-delete"
+              @click="handleDelete(scope.row)"
+              v-hasPermi="['system:bill:remove']"
+            >
+              删除
+            </el-button>
+          </template>
         </template>
       </el-table-column>
     </el-table>
@@ -539,6 +775,168 @@
       </div>
     </el-dialog>
 
+    <!-- 批量登记纸质票据 -->
+    <el-dialog
+      title="批量登记纸质票据"
+      :visible.sync="batchOpen"
+      width="92%"
+      append-to-body
+      @close="resetBatchForm"
+    >
+      <el-alert
+        title="每一行代表一张晚上收回的纸质票据，保存后默认进入“未交票”状态。"
+        type="info"
+        show-icon
+        :closable="false"
+        class="batch-tip"
+      />
+      <el-table :data="batchRows" border size="mini" class="batch-table">
+        <el-table-column label="日期" min-width="150">
+          <template slot-scope="scope">
+            <el-date-picker
+              v-model="scope.row.date"
+              type="date"
+              value-format="yyyy-MM-dd"
+              placeholder="日期"
+              size="small"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="员工" min-width="160">
+          <template slot-scope="scope">
+            <el-select
+              v-model="scope.row.invoiceUserId"
+              filterable
+              placeholder="员工"
+              size="small"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="user in userList"
+                :key="user.userId"
+                :label="user.nickName"
+                :value="user.userId"
+              />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="客户" min-width="180">
+          <template slot-scope="scope">
+            <el-select
+              v-model="scope.row.customerId"
+              filterable
+              placeholder="客户"
+              size="small"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="customer in customerList"
+                :key="customer.id"
+                :label="customer.name"
+                :value="customer.id"
+              />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="地区" min-width="190">
+          <template slot-scope="scope">
+            <el-cascader
+              v-model="scope.row.regionCode"
+              :options="areaOptions"
+              :props="areaProps"
+              placeholder="地区"
+              filterable
+              clearable
+              size="small"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="类型" width="110">
+          <template slot-scope="scope">
+            <el-select
+              v-model="scope.row.receiptType"
+              placeholder="类型"
+              size="small"
+              style="width: 100%"
+            >
+              <el-option label="收单" :value="0" />
+              <el-option label="退单" :value="1" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="票数" width="100">
+          <template slot-scope="scope">
+            <el-input-number
+              v-model="scope.row.ticketCount"
+              :min="1"
+              :step="1"
+              :controls="false"
+              size="small"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="金额" width="130">
+          <template slot-scope="scope">
+            <el-input
+              v-model="scope.row.amount"
+              placeholder="金额"
+              size="small"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="备注" min-width="160">
+          <template slot-scope="scope">
+            <el-input
+              v-model="scope.row.remark"
+              placeholder="备注"
+              size="small"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="130" fixed="right">
+          <template slot-scope="scope">
+            <el-button
+              type="text"
+              icon="el-icon-copy-document"
+              @click="copyBatchRow(scope.row)"
+            >
+              复制
+            </el-button>
+            <el-button
+              type="text"
+              icon="el-icon-delete"
+              @click="removeBatchRow(scope.$index)"
+            >
+              删除
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="batch-actions">
+        <el-button
+          plain
+          size="mini"
+          icon="el-icon-plus"
+          @click="addBatchRow"
+        >
+          继续添加一张
+        </el-button>
+      </div>
+      <div slot="footer" class="dialog-footer">
+        <el-button @click="batchOpen = false">取 消</el-button>
+        <el-button
+          type="primary"
+          :loading="batchSubmitting"
+          @click="submitBatchForm"
+        >
+          保存 {{ batchRows.length }} 张
+        </el-button>
+      </div>
+    </el-dialog>
+
     <!-- 交票记录列表 -->
     <el-dialog
       :title="deliveryRecordTitle"
@@ -573,6 +971,15 @@
             >
             </el-option>
           </el-select>
+        </el-form-item>
+        <el-form-item label="商家名称" prop="customerName">
+          <el-input
+            v-model="deliveryRecordQueryParams.customerName"
+            placeholder="请输入商家名称"
+            clearable
+            style="width: 200px"
+            @keyup.enter.native="handleDeliveryRecordQuery"
+          />
         </el-form-item>
         <el-form-item label="状态" prop="status">
           <el-select
@@ -691,10 +1098,11 @@
       append-to-body
     >
       <div v-if="deliveryDetailList.length > 0">
-        <el-collapse accordion>
+        <el-collapse v-model="deliveryDetailActiveName" accordion>
           <el-collapse-item
             v-for="customerGroup in deliveryDetailList"
             :key="customerGroup.customerId"
+            :name="customerGroup.customerId"
             :title="`${customerGroup.customerName} (${customerGroup.ticketCount}张票，合计 ¥${customerGroup.totalAmount})，已结算 ¥${customerGroup.settledAmount}`"
           >
             <div class="customer-info">
@@ -816,6 +1224,16 @@
         <el-button @click="deliveryDetailOpen = false">关 闭</el-button>
       </div>
     </el-dialog>
+
+    <!-- 图片大图预览 -->
+    <el-dialog :visible.sync="dialogVisible" width="600px" append-to-body>
+      <img
+        v-if="dialogImageUrl"
+        :src="dialogImageUrl"
+        style="width: 100%; display: block"
+        alt="图片预览"
+      />
+    </el-dialog>
   </div>
 </template>
 
@@ -825,6 +1243,7 @@ import {
   getBill,
   delBill,
   addBill,
+  addBatchBill,
   updateBill,
   statisticsBill,
   deliverGroup,
@@ -865,6 +1284,13 @@ export default {
       title: "",
       // 是否显示弹出层
       open: false,
+      // 批量登记弹窗
+      batchOpen: false,
+      batchSubmitting: false,
+      batchRows: [],
+      // 行内编辑状态
+      inlineRowSeq: 1,
+      inlineBatchSaving: false,
 
       // 图片上传相关属性
       uploadUrl: process.env.VUE_APP_BASE_API + "/system/file/upload", // 上传地址
@@ -948,6 +1374,8 @@ export default {
         pageNum: 1,
         pageSize: 10,
         userId: null,
+        nickName: null,
+        customerName: null,
         status: null,
         startTime: null,
         endTime: null,
@@ -958,6 +1386,11 @@ export default {
       deliveryDetailTitle: "交票详情",
       deliveryDetailLoading: false,
       deliveryDetailList: [],
+      deliveryDetailActiveName: "",
+      routeDeliveryCustomerId: "",
+      routeDeliveryCustomerName: "",
+      routeDeliveryOutTicketTime: "",
+      lastRouteDeliveryKey: "",
       groupedDeliveryDetails: [], // 分组后的交票详情
 
       // 交票详情查询参数
@@ -965,19 +1398,32 @@ export default {
         deliveryRecordId: null,
       },
 
-      // 收据单选中相关
-      selectedReceiptIds: [],
-      receiptMultiple: true,
-
       // 折叠面板控制
       activeCollapseNames: [], // 控制折叠面板的展开状态
     };
+  },
+  computed: {
+    editingRowCount() {
+      return this.billList.filter((row) => row._editing).length;
+    },
   },
   created() {
     this.getList();
     this.loadUserList(); // 确保加载用户列表
     this.loadCustomerList(); // 确保加载客户列表
     this.loadAreaOptions(); // 加载地区选项
+    this.openDeliveryDetailFromRoute();
+  },
+  activated() {
+    this.openDeliveryDetailFromRoute();
+  },
+  watch: {
+    "$route.query": {
+      handler() {
+        this.openDeliveryDetailFromRoute();
+      },
+      deep: true,
+    },
   },
   methods: {
     /** 加载用户列表 */
@@ -1049,7 +1495,22 @@ export default {
       }
     },
     /** 查询收据单列表 */
-    getList() {
+    getList(options = {}) {
+      const preserveUnsaved = options && options.preserveUnsaved === true;
+      const unsavedNewRows = preserveUnsaved
+        ? this.billList.filter((row) => row._isNew && row._editing)
+        : [];
+      const editingMap = new Map();
+      if (preserveUnsaved) {
+        this.billList
+          .filter((row) => !row._isNew && row._editing && row.id != null)
+          .forEach((row) => {
+            editingMap.set(String(row.id), {
+              _editData: row._editData,
+              _fileList: row._fileList,
+            });
+          });
+      }
       this.loading = true;
 
       // 并行请求列表数据和统计数据
@@ -1058,8 +1519,20 @@ export default {
         statisticsBill(this.queryParams),
       ])
         .then(([listResponse, statsResponse]) => {
-          // 设置列表数据
-          this.billList = listResponse.rows;
+          // 设置列表数据并初始化行内编辑字段
+          const serverRows = (listResponse.rows || []).map((row) => {
+            const kept = editingMap.get(String(row.id));
+            return {
+              ...row,
+              _rowKey: String(row.id),
+              _isNew: false,
+              _editing: Boolean(kept),
+              _saving: false,
+              _editData: kept ? kept._editData : null,
+              _fileList: kept ? kept._fileList : [],
+            };
+          });
+          this.billList = [...unsavedNewRows, ...serverRows];
           this.total = listResponse.total;
 
           // 设置汇总统计数据
@@ -1185,56 +1658,468 @@ export default {
     },
     // 多选框选中数据
     handleSelectionChange(selection) {
-      this.ids = selection.map((item) => item.id);
-      this.single = selection.length !== 1;
-      this.multiple = !selection.length;
+      const validSelection = selection.filter((item) => !item._isNew && item.id);
+      this.ids = validSelection.map((item) => item.id);
+      this.single = validSelection.length !== 1;
+      this.multiple = !validSelection.length;
     },
-    /** 新增按钮操作 */
-    handleAdd() {
-      this.reset();
-      this.open = true;
-      this.title = "添加收据单";
+    getRowKey(row) {
+      return row._rowKey || String(row.id);
     },
-    /** 修改按钮操作 */
-    handleUpdate(row) {
-      this.reset();
-      const id = row.id || this.ids;
-      getBill(id).then((response) => {
-        this.form = response.data;
-
-        // 获取客户名称（通过ID获取）
-        if (this.form.customerId) {
-          // 查找客户列表中对应ID的客户名称
-          const customer = this.customerList.find(
-            (c) => c.id === this.form.customerId
-          );
-          if (customer) {
-            // 设置客户名称用于显示
-            this.form.customerName = customer.name;
-          } else {
-            // 如果客户不在当前列表中，可能需要单独获取客户信息
-            this.searchCustomersById(this.form.customerId);
+    isRowSelectable(row) {
+      return !row._isNew;
+    },
+    tableRowClassName({ row }) {
+      if (row._isNew) {
+        return "inline-new-row";
+      }
+      if (row._editing) {
+        return "inline-editing-row";
+      }
+      return "";
+    },
+    findAreaPath(regionCode) {
+      if (!regionCode) {
+        return [];
+      }
+      if (Array.isArray(regionCode)) {
+        return [...regionCode];
+      }
+      const target = String(regionCode);
+      const findPath = (nodes, path = []) => {
+        for (const node of nodes || []) {
+          const currentPath = [...path, node.code];
+          if (String(node.code) === target) {
+            return currentPath;
+          }
+          if (node.children && node.children.length > 0) {
+            const result = findPath(node.children, currentPath);
+            if (result) {
+              return result;
+            }
           }
         }
-
-        // 处理地区code，设置级联选择器的值
-        if (this.form.regionCode) {
-          this.setAreaPath(this.form.regionCode);
+        return null;
+      };
+      return findPath(this.areaOptions) || [target];
+    },
+    resolveCustomerId(source) {
+      if (source.customerId != null && source.customerId !== "") {
+        const exact = this.customerList.find(
+          (c) => String(c.id) === String(source.customerId)
+        );
+        if (exact) {
+          return exact.id;
         }
-
-        // 如果有商品信息，展开折叠面板
-        if (
-          this.form.productType ||
-          this.form.unitPrice ||
-          this.form.quantity
-        ) {
-          this.activeCollapseNames = ["productInfo"];
+      }
+      if (source.customerName) {
+        const byName = this.customerList.find(
+          (c) => c.name === source.customerName
+        );
+        if (byName) {
+          return byName.id;
         }
-
-        this.initFileList(); // 初始化文件列表
-        this.open = true;
-        this.title = "修改收据单";
+      }
+      return source.customerId != null && source.customerId !== ""
+        ? String(source.customerId)
+        : null;
+    },
+    resolveInvoiceUserId(source) {
+      if (source.invoiceUserId == null || source.invoiceUserId === "") {
+        return null;
+      }
+      const matched = this.userList.find(
+        (u) => String(u.userId) === String(source.invoiceUserId)
+      );
+      if (matched) {
+        return matched.userId;
+      }
+      const num = Number(source.invoiceUserId);
+      return Number.isNaN(num) ? source.invoiceUserId : num;
+    },
+    buildRowFileList(img) {
+      if (!img || typeof img !== "string") {
+        return [];
+      }
+      return img
+        .split(",")
+        .map((path) => path.trim())
+        .filter(Boolean)
+        .map((path, index) => ({
+          name: "Image " + (index + 1),
+          url: this.getImageUrl(path),
+          rawPath: path,
+          uid: Date.now() + index,
+        }));
+    },
+    createInlineNewRow(source = {}) {
+      const normalizedDate = source.date
+        ? this.parseTime(source.date, "{y}-{m}-{d}")
+        : this.getToday();
+      const regionCode = this.findAreaPath(source.regionCode);
+      const editData = {
+        id: null,
+        date: normalizedDate,
+        invoiceUserId: this.resolveInvoiceUserId(source),
+        customerId: this.resolveCustomerId(source),
+        regionCode,
+        amount:
+          source.amount !== undefined && source.amount !== null
+            ? String(source.amount)
+            : "",
+        ticketCount: source.ticketCount ? Number(source.ticketCount) : 1,
+        receiptType:
+          source.receiptType === 1 || source.receiptType === "1" ? 1 : 0,
+        status: 0,
+        img: "",
+        remark: source.remark || "",
+      };
+      return {
+        id: null,
+        _rowKey: "new_" + Date.now() + "_" + this.inlineRowSeq++,
+        _isNew: true,
+        _editing: true,
+        _saving: false,
+        date: editData.date,
+        receiptNo: "",
+        invoiceUserId: editData.invoiceUserId,
+        invoiceUserName: source.invoiceUserName || "",
+        customerId: editData.customerId,
+        customerName: source.customerName || "",
+        regionCode: this.normalizeRegionCode(regionCode),
+        regionName: source.regionName || "",
+        amount: editData.amount,
+        ticketCount: editData.ticketCount,
+        receiptType: editData.receiptType,
+        receiptTypeName: editData.receiptType === 1 ? "退单" : "收单",
+        status: 0,
+        outTicketTime: null,
+        img: "",
+        remark: editData.remark,
+        _editData: editData,
+        _fileList: [],
+      };
+    },
+    /** 新增按钮操作（行内新增，不弹窗） */
+    handleAdd() {
+      const newRow = this.createInlineNewRow();
+      this.billList.unshift(newRow);
+    },
+    /** 复制该行数据并在其下方新增一条可编辑行 */
+    handleCopyRow(row, index) {
+      const source = row._editing && row._editData ? row._editData : row;
+      const copiedRow = this.createInlineNewRow({
+        date: source.date,
+        invoiceUserId: source.invoiceUserId,
+        invoiceUserName: row.invoiceUserName,
+        customerId: source.customerId,
+        customerName: row.customerName,
+        regionCode: source.regionCode,
+        regionName: row.regionName,
+        amount: source.amount,
+        ticketCount: source.ticketCount,
+        receiptType: source.receiptType,
+        remark: source.remark,
       });
+      const insertIndex =
+        typeof index === "number" && index >= 0 ? index + 1 : 0;
+      this.billList.splice(insertIndex, 0, copiedRow);
+      this.$modal.msgSuccess("已复制该行数据，请核对后保存");
+    },
+    /** 双击表格行快速进入类 Excel 编辑态 */
+    handleRowDblClick(row) {
+      if (!row || row._editing) {
+        return;
+      }
+      if (this.$auth && !this.$auth.hasPermi("system:bill:edit")) {
+        return;
+      }
+      this.handleUpdate(row);
+    },
+    /** 选定客户后自动联动地区（及空开票人） */
+    handleInlineCustomerChange(row, customerId) {
+      if (!row || !row._editData || !customerId) {
+        return;
+      }
+      const customer = this.customerList.find(
+        (c) => String(c.id) === String(customerId)
+      );
+      if (!customer) {
+        return;
+      }
+      if (customer.regionCode) {
+        this.$set(
+          row._editData,
+          "regionCode",
+          this.findAreaPath(customer.regionCode)
+        );
+      }
+      if (!row._editData.invoiceUserId && customer.responsibleUserId) {
+        this.$set(
+          row._editData,
+          "invoiceUserId",
+          this.resolveInvoiceUserId({
+            invoiceUserId: customer.responsibleUserId,
+          })
+        );
+      }
+    },
+    /** 行内上传图片成功 */
+    handleInlineUploadSuccess(row, response, file, fileList) {
+      if (response && response.code === 200) {
+        const uploadedPath = response.data;
+        file.rawPath = uploadedPath;
+        const currentImg = row._editData.img || "";
+        row._editData.img = currentImg
+          ? currentImg + "," + uploadedPath
+          : uploadedPath;
+        row._fileList = fileList;
+        this.$modal.msgSuccess("图片上传成功");
+      } else {
+        this.$modal.msgError(
+          "图片上传失败：" + ((response && response.msg) || "未知错误")
+        );
+      }
+    },
+    /** 行内移除图片 */
+    handleInlineRemoveImage(row, file, fileList) {
+      const targetPath =
+        file.rawPath ||
+        (file.response && (file.response.data || file.response)) ||
+        file.url;
+      if (row._editData && row._editData.img) {
+        const imgArray = row._editData.img
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+        row._editData.img = imgArray
+          .filter(
+            (path) =>
+              path !== targetPath && this.getImageUrl(path) !== targetPath
+          )
+          .join(",");
+      }
+      row._fileList = fileList;
+    },
+    validateInlineRow(editData, prefix = "") {
+      const amountPattern = /^\d+(\.\d{1,2})?$/;
+      const amountStr =
+        editData.amount !== undefined && editData.amount !== null
+          ? String(editData.amount).trim()
+          : "";
+      if (!editData.date) {
+        return prefix + "日期不能为空";
+      }
+      if (!editData.invoiceUserId) {
+        return prefix + "开票人不能为空";
+      }
+      if (!editData.customerId) {
+        return prefix + "客户不能为空";
+      }
+      if (!this.normalizeRegionCode(editData.regionCode)) {
+        return prefix + "地区不能为空";
+      }
+      if (!amountPattern.test(amountStr)) {
+        return prefix + "请输入正确的金额格式";
+      }
+      if (!editData.ticketCount || Number(editData.ticketCount) < 1) {
+        return prefix + "票数必须大于 0";
+      }
+      return "";
+    },
+    buildInlinePayload(row) {
+      const data = row._editData;
+      const payload = {
+        date: data.date,
+        invoiceUserId: data.invoiceUserId,
+        customerId: data.customerId,
+        regionCode: this.normalizeRegionCode(data.regionCode),
+        amount: String(data.amount).trim(),
+        ticketCount: Number(data.ticketCount),
+        receiptType:
+          data.receiptType === 1 || data.receiptType === "1" ? 1 : 0,
+        status: row._isNew ? 0 : row.status,
+        img: data.img || "",
+        remark: data.remark || "",
+      };
+      if (!row._isNew && row.id != null) {
+        payload.id = row.id;
+      }
+      return payload;
+    },
+    /** 保存单行行内编辑/新增 */
+    handleSaveInlineRow(row) {
+      if (!row || !row._editData || row._saving) {
+        return;
+      }
+      const error = this.validateInlineRow(row._editData);
+      if (error) {
+        this.$modal.msgError(error);
+        return;
+      }
+      const payload = this.buildInlinePayload(row);
+      this.$set(row, "_saving", true);
+      const req = row._isNew ? addBill(payload) : updateBill(payload);
+      req
+        .then(() => {
+          const successMsg = row._isNew ? "新增成功" : "修改成功";
+          this.$set(row, "_editing", false);
+          this.$set(row, "_isNew", false);
+          this.$set(row, "_editData", null);
+          this.$modal.msgSuccess(successMsg);
+          this.getList({ preserveUnsaved: true });
+        })
+        .finally(() => {
+          this.$set(row, "_saving", false);
+        });
+    },
+    /** 取消单行行内编辑/新增 */
+    handleCancelInlineRow(row) {
+      if (!row) {
+        return;
+      }
+      if (row._isNew) {
+        const index = this.billList.indexOf(row);
+        if (index !== -1) {
+          this.billList.splice(index, 1);
+        }
+        return;
+      }
+      this.$set(row, "_editing", false);
+      this.$set(row, "_editData", null);
+      this.$set(row, "_fileList", []);
+    },
+    /** 全部保存当前列表中的新增/修改行 */
+    handleSaveAllInline() {
+      const editingRows = this.billList.filter((row) => row._editing);
+      if (editingRows.length === 0 || this.inlineBatchSaving) {
+        return;
+      }
+      for (let i = 0; i < editingRows.length; i++) {
+        const err = this.validateInlineRow(
+          editingRows[i]._editData,
+          "第 " + (i + 1) + " 条编辑行"
+        );
+        if (err) {
+          this.$modal.msgError(err);
+          return;
+        }
+      }
+      const newRows = editingRows.filter((row) => row._isNew);
+      const editRows = editingRows.filter((row) => !row._isNew);
+      const tasks = [];
+      if (newRows.length > 0) {
+        tasks.push(
+          addBatchBill(newRows.map((row) => this.buildInlinePayload(row)))
+        );
+      }
+      editRows.forEach((row) => {
+        tasks.push(updateBill(this.buildInlinePayload(row)));
+      });
+      this.inlineBatchSaving = true;
+      Promise.all(tasks)
+        .then(() => {
+          this.$modal.msgSuccess("保存成功，共 " + editingRows.length + " 条");
+          this.getList();
+        })
+        .finally(() => {
+          this.inlineBatchSaving = false;
+        });
+    },
+    /** 取消全部行内编辑 */
+    handleCancelAllInline() {
+      for (let i = this.billList.length - 1; i >= 0; i--) {
+        const row = this.billList[i];
+        if (!row._editing) {
+          continue;
+        }
+        if (row._isNew) {
+          this.billList.splice(i, 1);
+        } else {
+          this.$set(row, "_editing", false);
+          this.$set(row, "_editData", null);
+          this.$set(row, "_fileList", []);
+        }
+      }
+    },
+    /** 批量登记按钮操作 */
+    handleBatchAdd() {
+      this.batchRows = [this.createBatchRow()];
+      this.batchOpen = true;
+    },
+    createBatchRow(source = {}) {
+      return {
+        date: source.date || this.getToday(),
+        invoiceUserId: source.invoiceUserId || null,
+        customerId: source.customerId || null,
+        regionCode: Array.isArray(source.regionCode)
+          ? [...source.regionCode]
+          : source.regionCode || null,
+        receiptType:
+          source.receiptType === 1 || source.receiptType === "1" ? 1 : 0,
+        amount: source.amount || null,
+        ticketCount: source.ticketCount || 1,
+        remark: source.remark || null,
+      };
+    },
+    getToday() {
+      const date = new Date();
+      const month = `${date.getMonth() + 1}`.padStart(2, "0");
+      const day = `${date.getDate()}`.padStart(2, "0");
+      return `${date.getFullYear()}-${month}-${day}`;
+    },
+    addBatchRow() {
+      const lastRow = this.batchRows[this.batchRows.length - 1] || {};
+      this.batchRows.push(
+        this.createBatchRow({
+          date: lastRow.date,
+          invoiceUserId: lastRow.invoiceUserId,
+          regionCode: lastRow.regionCode,
+        })
+      );
+    },
+    copyBatchRow(row) {
+      this.batchRows.push(this.createBatchRow(row));
+    },
+    removeBatchRow(index) {
+      if (this.batchRows.length === 1) {
+        this.$modal.msgWarning("至少保留一行票据");
+        return;
+      }
+      this.batchRows.splice(index, 1);
+    },
+    resetBatchForm() {
+      this.batchRows = [];
+      this.batchSubmitting = false;
+    },
+    /** 修改按钮操作（行内直接编辑，不弹窗） */
+    handleUpdate(row) {
+      if (!row || row._editing) {
+        return;
+      }
+      const editData = {
+        id: row.id,
+        date: row.date
+          ? this.parseTime(row.date, "{y}-{m}-{d}")
+          : this.getToday(),
+        invoiceUserId: this.resolveInvoiceUserId(row),
+        customerId: this.resolveCustomerId(row),
+        regionCode: this.findAreaPath(row.regionCode),
+        amount:
+          row.amount !== undefined && row.amount !== null
+            ? String(row.amount)
+            : "",
+        ticketCount: row.ticketCount ? Number(row.ticketCount) : 1,
+        receiptType:
+          row.receiptType === 1 || row.receiptType === "1" ? 1 : 0,
+        status: row.status,
+        img: row.img || "",
+        remark: row.remark || "",
+      };
+      this.$set(row, "_editData", editData);
+      this.$set(row, "_fileList", this.buildRowFileList(row.img));
+      this.$set(row, "_saving", false);
+      this.$set(row, "_editing", true);
     },
     /** 根据客户ID获取客户信息 */
     searchCustomersById(customerId) {
@@ -1311,6 +2196,66 @@ export default {
           }
         }
       });
+    },
+    normalizeRegionCode(regionCode) {
+      if (Array.isArray(regionCode) && regionCode.length > 0) {
+        return regionCode[regionCode.length - 1];
+      }
+      return regionCode;
+    },
+    validateBatchRows() {
+      const amountPattern = /^\d+(\.\d{1,2})?$/;
+      for (let index = 0; index < this.batchRows.length; index++) {
+        const row = this.batchRows[index];
+        const rowNo = index + 1;
+        if (!row.date) {
+          return `第 ${rowNo} 行日期不能为空`;
+        }
+        if (!row.invoiceUserId) {
+          return `第 ${rowNo} 行员工不能为空`;
+        }
+        if (!row.customerId) {
+          return `第 ${rowNo} 行客户不能为空`;
+        }
+        if (!this.normalizeRegionCode(row.regionCode)) {
+          return `第 ${rowNo} 行地区不能为空`;
+        }
+        if (!amountPattern.test(`${row.amount || ""}`)) {
+          return `第 ${rowNo} 行金额格式不正确`;
+        }
+        if (!row.ticketCount || row.ticketCount < 1) {
+          return `第 ${rowNo} 行票数必须大于 0`;
+        }
+      }
+      return "";
+    },
+    submitBatchForm() {
+      const error = this.validateBatchRows();
+      if (error) {
+        this.$modal.msgError(error);
+        return;
+      }
+      const payload = this.batchRows.map((row) => ({
+        date: row.date,
+        invoiceUserId: row.invoiceUserId,
+        customerId: row.customerId,
+        regionCode: this.normalizeRegionCode(row.regionCode),
+        receiptType: row.receiptType,
+        status: 0,
+        amount: row.amount,
+        ticketCount: row.ticketCount,
+        remark: row.remark,
+      }));
+      this.batchSubmitting = true;
+      addBatchBill(payload)
+        .then(() => {
+          this.$modal.msgSuccess(`批量登记成功，共 ${payload.length} 张`);
+          this.batchOpen = false;
+          this.getList();
+        })
+        .finally(() => {
+          this.batchSubmitting = false;
+        });
     },
     /** 删除按钮操作 */
     handleDelete(row) {
@@ -1393,7 +2338,43 @@ export default {
     viewDeliveryRecords() {
       this.deliveryRecordOpen = true;
       this.title = "交票记录";
+      this.resetRouteDeliveryDetail();
       this.getDeliveryRecords();
+    },
+
+    /**
+     * 根据首页提醒打开对应的交票详情
+     */
+    openDeliveryDetailFromRoute() {
+      const query = this.$route && this.$route.query ? this.$route.query : {};
+      if (!query.recordId) {
+        return;
+      }
+
+      const routeKey = `${query.recordId}|${query.customerId || ""}|${
+        query.outTicketTime || ""
+      }`;
+      if (this.lastRouteDeliveryKey === routeKey && this.deliveryDetailOpen) {
+        return;
+      }
+
+      this.lastRouteDeliveryKey = routeKey;
+      this.routeDeliveryCustomerId = query.customerId
+        ? String(query.customerId)
+        : "";
+      this.routeDeliveryCustomerName = query.customerName || "";
+      this.routeDeliveryOutTicketTime = query.outTicketTime || "";
+      this.deliveryDetailQueryParams.deliveryRecordId = query.recordId;
+      this.getDeliveryDetails(query.recordId);
+    },
+
+    resetRouteDeliveryDetail() {
+      this.routeDeliveryCustomerId = "";
+      this.routeDeliveryCustomerName = "";
+      this.routeDeliveryOutTicketTime = "";
+      this.lastRouteDeliveryKey = "";
+      this.deliveryDetailActiveName = "";
+      this.deliveryDetailTitle = "交票详情";
     },
 
     /**
@@ -1430,6 +2411,7 @@ export default {
      * 查看交票详情
      */
     viewDeliveryDetails(row) {
+      this.resetRouteDeliveryDetail();
       this.deliveryDetailQueryParams.deliveryRecordId = row.id;
       this.getDeliveryDetails(row.id);
     },
@@ -1443,7 +2425,27 @@ export default {
       // 调用API获取交票详情
       deliverGroup(deliveryRecordId)
         .then((response) => {
-          this.deliveryDetailList = response.data;
+          const allGroups = response.data || [];
+          const targetCustomerId = this.routeDeliveryCustomerId;
+          const targetGroup = targetCustomerId
+            ? allGroups.find(
+                (group) => String(group.customerId) === targetCustomerId
+              )
+            : null;
+          this.deliveryDetailList = targetGroup ? [targetGroup] : allGroups;
+          this.deliveryDetailActiveName =
+            this.deliveryDetailList.length > 0
+              ? String(this.deliveryDetailList[0].customerId)
+              : "";
+          const detailDate = this.routeDeliveryOutTicketTime
+            ? `${this.routeDeliveryOutTicketTime} `
+            : "";
+          const detailCustomer =
+            (targetGroup && targetGroup.customerName) ||
+            this.routeDeliveryCustomerName;
+          this.deliveryDetailTitle = `${detailDate}交票详情${
+            detailCustomer ? ` - ${detailCustomer}` : ""
+          }`;
           this.deliveryDetailLoading = false;
           this.deliveryDetailOpen = true;
         })
@@ -1992,5 +2994,63 @@ export default {
 
 .customer-info strong {
   color: #333;
+}
+
+.batch-tip {
+  margin-bottom: 12px;
+}
+
+.batch-table {
+  width: 100%;
+}
+
+.batch-actions {
+  margin-top: 12px;
+}
+
+.bill-inline-table ::v-deep .inline-new-row td {
+  background-color: #f0f9eb !important;
+}
+
+.bill-inline-table ::v-deep .inline-editing-row td {
+  background-color: #ecf5ff !important;
+}
+
+.bill-inline-table ::v-deep .cell {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.inline-placeholder-text {
+  color: #909399;
+  font-size: 12px;
+}
+
+.inline-img-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inline-img-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.inline-img-thumb {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid #dcdfe6;
+}
+
+.inline-upload-popover ::v-deep .el-upload--picture-card,
+.inline-upload-popover ::v-deep .el-upload-list--picture-card .el-upload-list__item {
+  width: 72px;
+  height: 72px;
+  line-height: 72px;
 }
 </style>

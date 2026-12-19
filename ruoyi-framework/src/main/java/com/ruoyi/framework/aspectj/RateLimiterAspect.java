@@ -1,26 +1,25 @@
 package com.ruoyi.framework.aspectj;
 
 import java.lang.reflect.Method;
-import java.util.Collections;
-import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 import com.ruoyi.common.annotation.RateLimiter;
 import com.ruoyi.common.enums.LimitType;
 import com.ruoyi.common.exception.ServiceException;
-import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.ip.IpUtils;
 
 /**
- * 限流处理
+ * 限流处理。
+ *
+ * 原系统通过 Redis + Lua 脚本做分布式限流。本地轻量版停用 Redis 后，
+ * 这里改为单机内存窗口计数，保留 @RateLimiter 的使用方式。
  *
  * @author ruoyi
  */
@@ -30,20 +29,29 @@ public class RateLimiterAspect
 {
     private static final Logger log = LoggerFactory.getLogger(RateLimiterAspect.class);
 
-    private RedisTemplate<Object, Object> redisTemplate;
+    private final Map<String, CounterWindow> counters = new ConcurrentHashMap<>();
 
-    private RedisScript<Long> limitScript;
-
-    @Autowired
-    public void setRedisTemplate1(RedisTemplate<Object, Object> redisTemplate)
+    private static class CounterWindow
     {
-        this.redisTemplate = redisTemplate;
-    }
+        private long windowStartMillis;
+        private int count;
 
-    @Autowired
-    public void setLimitScript(RedisScript<Long> limitScript)
-    {
-        this.limitScript = limitScript;
+        CounterWindow(long windowStartMillis)
+        {
+            this.windowStartMillis = windowStartMillis;
+        }
+
+        synchronized int increase(int seconds)
+        {
+            long now = System.currentTimeMillis();
+            long windowMillis = seconds * 1000L;
+            if (now - windowStartMillis >= windowMillis)
+            {
+                windowStartMillis = now;
+                count = 0;
+            }
+            return ++count;
+        }
     }
 
     @Before("@annotation(rateLimiter)")
@@ -51,17 +59,17 @@ public class RateLimiterAspect
     {
         int time = rateLimiter.time();
         int count = rateLimiter.count();
-
         String combineKey = getCombineKey(rateLimiter, point);
-        List<Object> keys = Collections.singletonList(combineKey);
+
         try
         {
-            Long number = redisTemplate.execute(limitScript, keys, count, time);
-            if (StringUtils.isNull(number) || number.intValue() > count)
+            CounterWindow window = counters.computeIfAbsent(combineKey, key -> new CounterWindow(System.currentTimeMillis()));
+            int number = window.increase(time);
+            if (number > count)
             {
                 throw new ServiceException("访问过于频繁，请稍候再试");
             }
-            log.info("限制请求'{}',当前请求'{}',缓存key'{}'", count, number.intValue(), combineKey);
+            log.info("限制请求'{}',当前请求'{}',缓存key'{}'", count, number, combineKey);
         }
         catch (ServiceException e)
         {

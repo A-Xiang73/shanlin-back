@@ -41,22 +41,22 @@
         select * from sl_receipt_submission_record where id = #{id}
     </select>
     <select id="listParams" resultType="com.ruoyi.system.domain.SlReceiptSubmissionRecord">
-        select * from sl_receipt_submission_record
+        select r.* from sl_receipt_submission_record r
             <include refid="querySql"></include>
-        order by `status` asc, create_time desc
+        order by r.`status` asc, r.create_time desc
         <if test="page != null">
             limit #{page.offset},#{page.pageSize}
         </if>
     </select>
     <select id="countParams" resultType="java.lang.Long">
-        select count(*) from sl_receipt_submission_record
+        select count(*) from sl_receipt_submission_record r
             <include refid="querySql"></include>
     </select>
     <sql id="querySql">
         <where>
             <if test="params.userIds !=null">
                 <if test="params.userIds.size() > 0">
-                    and operator_id in
+                    and r.operator_id in
                     <foreach item="userId" collection="params.userIds" open="(" separator="," close=")">
                         #{userId}
                     </foreach>
@@ -64,11 +64,20 @@
             </if>
             <if test="params.statusSet !=null">
                 <if test="params.statusSet.size() > 0">
-                    and status in
+                    and r.status in
                     <foreach item="status" collection="params.statusSet" open="(" separator="," close=")">
                         #{status}
                     </foreach>
                 </if>
+            </if>
+            <if test="params.customerName != null and params.customerName != ''">
+                and exists (
+                    select 1
+                    from sl_receipt_bill b
+                    inner join sl_customer c on c.id = b.customer_id
+                    where JSON_CONTAINS(r.receipt_ids, CAST(b.id AS JSON), '$')
+                      and c.name like concat('%', #{params.customerName}, '%')
+                )
             </if>
         </where>
     </sql>

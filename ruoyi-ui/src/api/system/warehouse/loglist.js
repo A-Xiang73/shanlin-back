@@ -8,3 +8,5 @@ export function listWarehouseLog(data) {
         data: data
     })
 }
+
+export const listOperationLog = listWarehouseLog

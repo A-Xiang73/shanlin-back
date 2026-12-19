@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.SlMonthlyLedgerMapper">
+
+    <resultMap type="com.ruoyi.system.domain.SlMonthlyLedger" id="SlMonthlyLedgerResult">
+        <id property="id" column="id"/>
+        <result property="ledgerBook" column="ledger_book"/>
+        <result property="ledgerMonth" column="ledger_month"/>
+        <result property="bizDate" column="biz_date"/>
+        <result property="entryType" column="entry_type"/>
+        <result property="subjectName" column="subject_name"/>
+        <result property="employeeId" column="employee_id"/>
+        <result property="customerId" column="customer_id"/>
+        <result property="cashAmount" column="cash_amount"/>
+        <result property="wechatAmount" column="wechat_amount"/>
+        <result property="cashWechatTotal" column="cash_wechat_total"/>
+        <result property="ticketCount" column="ticket_count"/>
+        <result property="ticketAmount" column="ticket_amount"/>
+        <result property="outWeight" column="out_weight"/>
+        <result property="inWeight" column="in_weight"/>
+        <result property="soldWeight" column="sold_weight"/>
+        <result property="weightError" column="weight_error"/>
+        <result property="stockChange" column="stock_change"/>
+        <result property="damagedSoldWeight" column="damaged_sold_weight"/>
+        <result property="noCommissionWeight" column="no_commission_weight"/>
+        <result property="purchaseBoxes" column="purchase_boxes"/>
+        <result property="sourceType" column="source_type"/>
+        <result property="sourceRefId" column="source_ref_id"/>
+        <result property="sortOrder" column="sort_order"/>
+        <result property="remark" column="remark"/>
+        <result property="createBy" column="create_by"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateBy" column="update_by"/>
+        <result property="updateTime" column="update_time"/>
+        <result property="deleted" column="deleted"/>
+    </resultMap>
+
+    <sql id="selectLedgerCols">
+        select id, ledger_book, ledger_month, biz_date, entry_type, subject_name,
+               employee_id, customer_id, cash_amount, wechat_amount, cash_wechat_total,
+               ticket_count, ticket_amount, out_weight, in_weight, sold_weight,
+               weight_error, stock_change, damaged_sold_weight, no_commission_weight,
+               purchase_boxes, source_type, source_ref_id, sort_order, remark,
+               create_by, create_time, update_by, update_time, deleted
+        from sl_monthly_ledger
+    </sql>
+
+    <select id="selectById" resultMap="SlMonthlyLedgerResult">
+        <include refid="selectLedgerCols"/>
+        where id = #{id} and deleted = 0
+    </select>
+
+    <select id="selectList" resultMap="SlMonthlyLedgerResult">
+        <include refid="selectLedgerCols"/>
+        <where>
+            deleted = 0
+            <if test="ledgerBook != null and ledgerBook != ''">
+                and ledger_book = #{ledgerBook}
+            </if>
+            <if test="ledgerMonth != null and ledgerMonth != ''">
+                and ledger_month = #{ledgerMonth}
+            </if>
+            <if test="startDate != null">
+                and biz_date &gt;= #{startDate}
+            </if>
+            <if test="endDate != null">
+                and biz_date &lt;= #{endDate}
+            </if>
+            <if test="entryTypes != null and entryTypes.size() > 0">
+                and entry_type in
+                <foreach collection="entryTypes" item="t" open="(" separator="," close=")">
+                    #{t}
+                </foreach>
+            </if>
+            <if test="keyword != null and keyword != ''">
+                and (subject_name like concat('%', #{keyword}, '%') or remark like concat('%', #{keyword}, '%'))
+            </if>
+        </where>
+        order by
+            case when entry_type = 'OPENING' then 1 else 0 end asc,
+            biz_date desc,
+            id desc
+    </select>
+
+    <select id="selectDistinctBooks" resultType="java.lang.String">
+        select distinct ledger_book
+        from sl_monthly_ledger
+        where deleted = 0 and ledger_book is not null and ledger_book != ''
+        order by ledger_book asc
+    </select>
+
+    <insert id="insert" parameterType="com.ruoyi.system.domain.SlMonthlyLedger">
+        insert into sl_monthly_ledger (
+            id, ledger_book, ledger_month, biz_date, entry_type, subject_name,
+            employee_id, customer_id, cash_amount, wechat_amount, cash_wechat_total,
+            ticket_count, ticket_amount, out_weight, in_weight, sold_weight,
+            weight_error, stock_change, damaged_sold_weight, no_commission_weight,
+            purchase_boxes, source_type, source_ref_id, sort_order, remark,
+            create_by, create_time, update_by, update_time, deleted
+        ) values (
+            #{id}, #{ledgerBook}, #{ledgerMonth}, #{bizDate}, #{entryType}, #{subjectName},
+            #{employeeId}, #{customerId}, #{cashAmount}, #{wechatAmount}, #{cashWechatTotal},
+            #{ticketCount}, #{ticketAmount}, #{outWeight}, #{inWeight}, #{soldWeight},
+            #{weightError}, #{stockChange}, #{damagedSoldWeight}, #{noCommissionWeight},
+            #{purchaseBoxes}, #{sourceType}, #{sourceRefId}, #{sortOrder}, #{remark},
+            #{createBy}, #{createTime}, #{updateBy}, #{updateTime}, 0
+        )
+    </insert>
+
+    <insert id="insertBatch" parameterType="java.util.List">
+        insert into sl_monthly_ledger (
+            id, ledger_book, ledger_month, biz_date, entry_type, subject_name,
+            employee_id, customer_id, cash_amount, wechat_amount, cash_wechat_total,
+            ticket_count, ticket_amount, out_weight, in_weight, sold_weight,
+            weight_error, stock_change, damaged_sold_weight, no_commission_weight,
+            purchase_boxes, source_type, source_ref_id, sort_order, remark,
+            create_by, create_time, update_by, update_time, deleted
+        ) values
+        <foreach collection="list" item="item" separator=",">
+            (
+                #{item.id}, #{item.ledgerBook}, #{item.ledgerMonth}, #{item.bizDate}, #{item.entryType}, #{item.subjectName},
+                #{item.employeeId}, #{item.customerId}, #{item.cashAmount}, #{item.wechatAmount}, #{item.cashWechatTotal},
+                #{item.ticketCount}, #{item.ticketAmount}, #{item.outWeight}, #{item.inWeight}, #{item.soldWeight},
+                #{item.weightError}, #{item.stockChange}, #{item.damagedSoldWeight}, #{item.noCommissionWeight},
+                #{item.purchaseBoxes}, #{item.sourceType}, #{item.sourceRefId}, #{item.sortOrder}, #{item.remark},
+                #{item.createBy}, #{item.createTime}, #{item.updateBy}, #{item.updateTime}, 0
+            )
+        </foreach>
+    </insert>
+
+    <update id="update" parameterType="com.ruoyi.system.domain.SlMonthlyLedger">
+        update sl_monthly_ledger
+        <set>
+            <if test="ledgerBook != null and ledgerBook != ''">ledger_book = #{ledgerBook},</if>
+            <if test="ledgerMonth != null and ledgerMonth != ''">ledger_month = #{ledgerMonth},</if>
+            <if test="bizDate != null">biz_date = #{bizDate},</if>
+            <if test="entryType != null and entryType != ''">entry_type = #{entryType},</if>
+            <if test="subjectName != null">subject_name = #{subjectName},</if>
+            employee_id = #{employeeId},
+            customer_id = #{customerId},
+            cash_amount = #{cashAmount},
+            wechat_amount = #{wechatAmount},
+            cash_wechat_total = #{cashWechatTotal},
+            ticket_count = #{ticketCount},
+            ticket_amount = #{ticketAmount},
+            out_weight = #{outWeight},
+            in_weight = #{inWeight},
+            sold_weight = #{soldWeight},
+            weight_error = #{weightError},
+            stock_change = #{stockChange},
+            damaged_sold_weight = #{damagedSoldWeight},
+            no_commission_weight = #{noCommissionWeight},
+            purchase_boxes = #{purchaseBoxes},
+            sort_order = #{sortOrder},
+            remark = #{remark},
+            update_by = #{updateBy},
+            update_time = #{updateTime}
+        </set>
+        where id = #{id} and deleted = 0
+    </update>
+
+    <update id="deleteByIds">
+        update sl_monthly_ledger
+        set deleted = 1, update_time = now()
+        where id in
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </update>
+
+    <update id="deleteByBookAndMonth">
+        update sl_monthly_ledger
+        set deleted = 1, update_time = now()
+        where ledger_book = #{ledgerBook} and ledger_month = #{ledgerMonth} and deleted = 0
+    </update>
+
+    <update id="deleteOpeningByBookAndMonth">
+        update sl_monthly_ledger
+        set deleted = 1, update_time = now()
+        where ledger_book = #{ledgerBook} and ledger_month = #{ledgerMonth}
+          and entry_type = 'OPENING' and deleted = 0
+    </update>
+</mapper>

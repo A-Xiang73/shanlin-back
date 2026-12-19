@@ -2,6 +2,9 @@ package com.ruoyi.system.service.impl;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -34,6 +37,8 @@ import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
+import com.ruoyi.system.domain.vo.TicketReminderDashboardVo;
+import com.ruoyi.system.domain.vo.TicketReminderItemVo;
 import com.ruoyi.system.mapper.*;
 import com.ruoyi.system.service.ISlCustomerService;
 import com.ruoyi.system.service.ISysUserService;
@@ -109,6 +114,24 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
     public SlReceiptBillStatisticsVo statisticsAmountAndCount(BillPageQuery query) {
         query.setStatusSet(BillStatus.valid());
         return slReceiptBillMapper.statisticsAmountAndCount(buildBillQueryParams(query));
+    }
+
+    @Override
+    public TicketReminderDashboardVo ticketReminders() {
+        TicketReminderDashboardVo vo = new TicketReminderDashboardVo();
+
+        BillRecordQueryParam submittedRecordParam = new BillRecordQueryParam();
+        submittedRecordParam.setStatusSet(Sets.newHashSet(BillStatus.SETTLING.getCode()));
+        List<SlReceiptSubmissionRecord> submittedRecords = slReceiptSubmissionRecordMapper.listParams(submittedRecordParam, null);
+        vo.setSubmittedUnpaidList(buildSubmittedUnpaidReminders(submittedRecords));
+
+        BillQueryParam needSubmitParam = new BillQueryParam();
+        needSubmitParam.setStatusSet(Sets.newHashSet(BillStatus.UNSETTLED.getCode()));
+        needSubmitParam.setEndTime(LocalDate.now().withDayOfMonth(1));
+        List<SlReceiptBill> needSubmitBills = slReceiptBillMapper.listParams(needSubmitParam, null);
+        vo.setNeedSubmitList(buildNeedSubmitReminders(needSubmitBills));
+
+        return vo;
     }
 
     @Override
@@ -315,6 +338,167 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
         return param;
     }
 
+    private List<TicketReminderItemVo> buildSubmittedUnpaidReminders(List<SlReceiptSubmissionRecord> records) {
+        if (CollectionUtils.isEmpty(records)) {
+            return new ArrayList<>();
+        }
+        Set<Long> billIds = new HashSet<>();
+        Map<Long, List<Long>> recordBillIdsMap = new LinkedHashMap<>();
+        records.forEach(record -> {
+            List<Long> recordBillIds = parseReceiptIds(record.getReceiptIds());
+            if (CollectionUtils.isNotEmpty(recordBillIds)) {
+                recordBillIdsMap.put(record.getId(), recordBillIds);
+                billIds.addAll(recordBillIds);
+            }
+        });
+        if (CollectionUtils.isEmpty(billIds)) {
+            return new ArrayList<>();
+        }
+        List<SlReceiptBill> allBills = slReceiptBillMapper.selectBatchByIds(new ArrayList<>(billIds));
+        if (CollectionUtils.isEmpty(allBills)) {
+            return new ArrayList<>();
+        }
+        Map<Long, SlReceiptBill> billMap = StreamUtils.toMap(allBills, SlReceiptBill::getId);
+        Map<Long, SlReceiptSubmissionRecord> recordMap = StreamUtils.toMap(records, SlReceiptSubmissionRecord::getId);
+        List<SlReceiptBill> submittedBills = allBills.stream()
+                .filter(bill -> Objects.equals(bill.getStatus(), BillStatus.SETTLING.getCode()))
+                .collect(Collectors.toList());
+        Map<Long, String> customerNameMap = getCustomerNameMap(submittedBills);
+        LocalDate today = LocalDate.now();
+        List<TicketReminderItemVo> reminderItems = new ArrayList<>();
+
+        recordBillIdsMap.forEach((recordId, recordBillIds) -> {
+            SlReceiptSubmissionRecord record = recordMap.get(recordId);
+            if (record == null) {
+                return;
+            }
+            List<SlReceiptBill> recordBills = recordBillIds.stream()
+                    .map(billMap::get)
+                    .filter(Objects::nonNull)
+                    .filter(bill -> Objects.equals(bill.getStatus(), BillStatus.SETTLING.getCode()))
+                    .collect(Collectors.toList());
+            if (CollectionUtils.isEmpty(recordBills)) {
+                return;
+            }
+            Map<Long, List<SlReceiptBill>> groupMap = recordBills.stream()
+                    .filter(bill -> bill.getCustomerId() != null)
+                    .collect(Collectors.groupingBy(SlReceiptBill::getCustomerId));
+            groupMap.forEach((customerId, groupBills) -> {
+                LocalDate outTicketTime = record.getRecordDate() == null
+                        ? groupBills.get(0).getOutTicketTime()
+                        : toLocalDate(record.getRecordDate());
+                TicketReminderItemVo item = new TicketReminderItemVo();
+                item.setRecordId(recordId == null ? "" : recordId.toString());
+                item.setCustomerId(customerId == null ? "" : customerId.toString());
+                item.setCustomerName(customerNameMap.get(customerId));
+                item.setOutTicketTime(formatLocalDate(outTicketTime));
+                item.setOutTicketDays(outTicketTime == null ? 0 : (int) ChronoUnit.DAYS.between(outTicketTime, today));
+                item.setBillCount(groupBills.size());
+                item.setTicketCount(sumTicketCount(groupBills));
+                item.setAmount(sumAmount(groupBills));
+                reminderItems.add(item);
+            });
+        });
+
+        return reminderItems.stream()
+                .sorted((left, right) -> {
+                    int daysCompare = right.getOutTicketDays().compareTo(left.getOutTicketDays());
+                    if (daysCompare != 0) {
+                        return daysCompare;
+                    }
+                    return right.getAmount().compareTo(left.getAmount());
+                })
+                .collect(Collectors.toList());
+    }
+
+    private List<Long> parseReceiptIds(String receiptIds) {
+        if (StringUtils.isBlank(receiptIds)) {
+            return new ArrayList<>();
+        }
+        try {
+            return JSONUtil.toList(receiptIds, Long.class);
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    private List<TicketReminderItemVo> buildNeedSubmitReminders(List<SlReceiptBill> bills) {
+        if (CollectionUtils.isEmpty(bills)) {
+            return new ArrayList<>();
+        }
+        Map<Long, String> customerNameMap = getCustomerNameMap(bills);
+        DateTimeFormatter monthFormatter = DateTimeFormatter.ofPattern("yyyy-MM");
+        LocalDate today = LocalDate.now();
+        Map<String, List<SlReceiptBill>> groupMap = bills.stream()
+                .filter(bill -> bill.getDate() != null)
+                .collect(Collectors.groupingBy(bill -> {
+                    LocalDate billDate = toLocalDate(bill.getDate());
+                    return bill.getCustomerId() + "|" + monthFormatter.format(billDate);
+                }));
+
+        return groupMap.values().stream().map(groupBills -> {
+            SlReceiptBill first = groupBills.get(0);
+            LocalDate billDate = groupBills.stream()
+                    .map(SlReceiptBill::getDate)
+                    .map(this::toLocalDate)
+                    .min(LocalDate::compareTo)
+                    .orElse(toLocalDate(first.getDate()));
+            TicketReminderItemVo item = new TicketReminderItemVo();
+            item.setCustomerId(first.getCustomerId() == null ? "" : first.getCustomerId().toString());
+            item.setCustomerName(customerNameMap.get(first.getCustomerId()));
+            item.setMonth(monthFormatter.format(billDate));
+            item.setOutTicketTime(formatLocalDate(billDate));
+            item.setOutTicketDays((int) ChronoUnit.DAYS.between(billDate, today));
+            item.setBillCount(groupBills.size());
+            item.setTicketCount(sumTicketCount(groupBills));
+            item.setAmount(sumAmount(groupBills));
+            return item;
+        })
+                .sorted((left, right) -> {
+                    int daysCompare = right.getOutTicketDays().compareTo(left.getOutTicketDays());
+                    if (daysCompare != 0) {
+                        return daysCompare;
+                    }
+                    int amountCompare = right.getAmount().compareTo(left.getAmount());
+                    if (amountCompare != 0) {
+                        return amountCompare;
+                    }
+                    return left.getMonth().compareTo(right.getMonth());
+                })
+                .collect(Collectors.toList());
+    }
+
+    private Map<Long, String> getCustomerNameMap(List<SlReceiptBill> bills) {
+        Set<Long> customerIds = StreamUtils.toSet(bills, SlReceiptBill::getCustomerId);
+        if (CollectionUtils.isEmpty(customerIds)) {
+            return new HashMap<>();
+        }
+        List<SlCustomer> customers = slCustomerMapper.selectByIds(customerIds);
+        return StreamUtils.toMap2(customers, SlCustomer::getId, SlCustomer::getName);
+    }
+
+    private BigDecimal sumAmount(List<SlReceiptBill> bills) {
+        return bills.stream()
+                .map(SlReceiptBill::getAmount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private Integer sumTicketCount(List<SlReceiptBill> bills) {
+        return bills.stream()
+                .map(SlReceiptBill::getTicketCount)
+                .filter(Objects::nonNull)
+                .reduce(0, Integer::sum);
+    }
+
+    private String formatLocalDate(LocalDate value) {
+        return value == null ? "" : value.toString();
+    }
+
+    private LocalDate toLocalDate(Date value) {
+        return value.toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+    }
+
     private List<SlReceiptBillVo> translateVo(List<SlReceiptBill> slReceiptBills) {
         if (CollectionUtils.isEmpty(slReceiptBills)){
             return Lists.newArrayList();
@@ -362,6 +546,20 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
         return slReceiptBillMapper.insertSlReceiptBill(slReceiptBill);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int insertSlReceiptBills(List<SlReceiptBill> slReceiptBills)
+    {
+        if (CollectionUtils.isEmpty(slReceiptBills)) {
+            return 0;
+        }
+        int rows = 0;
+        for (SlReceiptBill slReceiptBill : slReceiptBills) {
+            rows += insertSlReceiptBill(slReceiptBill);
+        }
+        return rows;
+    }
+
     /**
      * 修改收据单
      * 
@@ -371,7 +569,9 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
     @Override
     public int updateSlReceiptBill(SlReceiptBill slReceiptBill)
     {
-        if (slReceiptBill.getStatus()==BillStatus.SETTLED.getCode()){
+        Integer status = slReceiptBill.getStatus();
+        if ((Objects.equals(status, BillStatus.SETTLING.getCode()) || Objects.equals(status, BillStatus.SETTLED.getCode()))
+                && slReceiptBill.getOutTicketTime() == null) {
             slReceiptBill.setOutTicketTime(LocalDate.now());
         }
         slReceiptBill.setUpdateTime(DateUtils.getNowDate());

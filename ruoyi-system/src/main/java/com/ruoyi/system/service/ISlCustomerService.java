@@ -8,6 +8,7 @@ import com.ruoyi.system.domain.SlCustomer;
 import com.ruoyi.system.domain.query.CustomerQueryParam;
 import com.ruoyi.system.domain.query.req.BasePageQuery;
 import com.ruoyi.system.domain.vo.StatisticsCustomerDataVo;
+import com.ruoyi.system.domain.vo.StatisticsCustomerMonthlyVo;
 import com.ruoyi.system.domain.vo.StatisticsCustomerVo;
 
 /**
@@ -71,4 +72,6 @@ public interface ISlCustomerService
     TableDataInfo<StatisticsCustomerVo> statisticsList(BasePageQuery query);
 
     StatisticsCustomerDataVo statisticsTotal(PageQuery query);
+
+    List<StatisticsCustomerMonthlyVo> statisticsMonthly(Long customerId);
 }

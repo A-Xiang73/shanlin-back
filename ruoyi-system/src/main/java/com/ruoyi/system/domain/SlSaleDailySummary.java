@@ -75,11 +75,12 @@ public class SlSaleDailySummary extends BaseEntity
     @Excel(name = "备注")
     private String remark;
 
-    /**计算误差数据方法 误差=出库-入库-卖出*/
+    /** 计算误差：出库 - 入库 - 卖出。 */
     public void calculateWeightError() {
-        if (this.weightError == null) {
-            this.weightError = this.outWeight.subtract(this.inWeight).subtract(this.soldWeight);
-        }
+        BigDecimal out = this.outWeight == null ? BigDecimal.ZERO : this.outWeight;
+        BigDecimal in = this.inWeight == null ? BigDecimal.ZERO : this.inWeight;
+        BigDecimal sold = this.soldWeight == null ? BigDecimal.ZERO : this.soldWeight;
+        this.weightError = out.subtract(in).subtract(sold);
     }
 
 

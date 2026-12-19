@@ -6,17 +6,17 @@ import java.util.Set;
 
 public enum BillStatus {
     /**
-     * 未交票
+     * 票据已录入，尚未交给商家对账。
      */
-    UNSETTLED(0, "未结算"),
+    UNSETTLED(0, "未交票"),
 
     /**
-     * 已交票
+     * 已交给商家对账，等待打款结算。
      */
     SETTLING(1, "已交票"),
 
     /**
-     * 已结算
+     * 商家已打款，票据闭环完成。
      */
     SETTLED(2, "已结算");
 
@@ -46,7 +46,7 @@ public enum BillStatus {
     }
 
     public static String getDescByCode(Integer code) {
-        if (code == null){
+        if (code == null) {
             return "";
         }
         for (BillStatus status : values()) {
@@ -66,13 +66,15 @@ public enum BillStatus {
         return String.format("BillStatus{code=%d, desc='%s'}", code, desc);
     }
 
-    public static Set<Integer> valid(){
+    public static Set<Integer> valid() {
         return Sets.newHashSet(UNSETTLED.getCode(), SETTLING.getCode());
     }
-    public static Set<Integer> all(){
+
+    public static Set<Integer> all() {
         return Sets.newHashSet(UNSETTLED.getCode(), SETTLING.getCode(), SETTLED.getCode());
     }
-    public static Set<Integer> invalid(){
+
+    public static Set<Integer> invalid() {
         return Sets.newHashSet(SETTLED.getCode());
     }
 }

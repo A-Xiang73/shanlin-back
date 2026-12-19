@@ -41,6 +41,7 @@ public class SlReceiptBill extends BaseEntity
     private Long invoiceUserId;
 
     /** 客户id */
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long customerId;
 
     /** 地区码 */

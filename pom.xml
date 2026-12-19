@@ -91,11 +91,11 @@
                 <artifactId>druid-spring-boot-starter</artifactId>
                 <version>${druid.version}</version>
             </dependency>
-            <dependency>
-                <groupId>nl.basjes.parse.useragent</groupId>
-                <artifactId>yauaa</artifactId>
-                <version>${yauaa.version}</version>
-            </dependency>
+<!--            <dependency>-->
+<!--                <groupId>nl.basjes.parse.useragent</groupId>-->
+<!--                <artifactId>yauaa</artifactId>-->
+<!--                <version>${yauaa.version}</version>-->
+<!--            </dependency>-->
             <dependency>
                 <groupId>com.github.pagehelper</groupId>
                 <artifactId>pagehelper-spring-boot-starter</artifactId>

@@ -22,6 +22,8 @@ import com.ruoyi.system.domain.query.CustomerQueryParam;
 import com.ruoyi.system.domain.query.UserQueryParam;
 import com.ruoyi.system.domain.query.req.BasePageQuery;
 import com.ruoyi.system.domain.vo.StatisticsCustomerDataVo;
+import com.ruoyi.system.domain.vo.StatisticsCustomerBillDetailVo;
+import com.ruoyi.system.domain.vo.StatisticsCustomerMonthlyVo;
 import com.ruoyi.system.domain.vo.StatisticsCustomerVo;
 import com.ruoyi.system.mapper.SlReceiptBillMapper;
 import com.ruoyi.system.mapper.SlRegionMapper;
@@ -254,6 +256,114 @@ public class SlCustomerServiceImpl implements ISlCustomerService
         return data;
 
 
+    }
+
+    @Override
+    public List<StatisticsCustomerMonthlyVo> statisticsMonthly(Long customerId) {
+        if (customerId == null) {
+            return new ArrayList<>();
+        }
+
+        BillQueryParam param = new BillQueryParam();
+        param.setCustomerIds(Collections.singleton(customerId));
+        List<SlReceiptBill> bills = slReceiptBillMapper.listParams(param, null);
+        if (CollectionUtils.isEmpty(bills)) {
+            return new ArrayList<>();
+        }
+
+        final java.text.SimpleDateFormat monthFormat = new java.text.SimpleDateFormat("yyyy-MM");
+        final java.text.SimpleDateFormat dateFormat = new java.text.SimpleDateFormat("yyyy-MM-dd");
+        Map<String, List<SlReceiptBill>> billsByMonth = bills.stream()
+                .collect(Collectors.groupingBy(bill -> bill.getDate() == null ? "未填写日期" : monthFormat.format(bill.getDate())));
+
+        List<StatisticsCustomerMonthlyVo> monthlyList = billsByMonth.entrySet().stream().map(entry -> {
+            StatisticsCustomerMonthlyVo vo = new StatisticsCustomerMonthlyVo();
+            vo.setMonth(entry.getKey());
+
+            BigDecimal totalMoney = BigDecimal.ZERO;
+            BigDecimal settledMoney = BigDecimal.ZERO;
+            BigDecimal unsubmittedMoney = BigDecimal.ZERO;
+            BigDecimal submittedUnpaidMoney = BigDecimal.ZERO;
+            int totalTicket = 0;
+            int settledTicket = 0;
+            int unsubmittedTicket = 0;
+            int submittedUnpaidTicket = 0;
+
+            List<StatisticsCustomerBillDetailVo> details = new ArrayList<>();
+            for (SlReceiptBill bill : entry.getValue()) {
+                BigDecimal amount = safeMoney(bill.getAmount());
+                int ticketCount = safeTicket(bill.getTicketCount());
+                totalMoney = totalMoney.add(amount);
+                totalTicket += ticketCount;
+
+                if (Objects.equals(bill.getStatus(), BillStatus.SETTLED.getCode())) {
+                    settledMoney = settledMoney.add(amount);
+                    settledTicket += ticketCount;
+                } else if (Objects.equals(bill.getStatus(), BillStatus.SETTLING.getCode())) {
+                    submittedUnpaidMoney = submittedUnpaidMoney.add(amount);
+                    submittedUnpaidTicket += ticketCount;
+                } else {
+                    unsubmittedMoney = unsubmittedMoney.add(amount);
+                    unsubmittedTicket += ticketCount;
+                }
+
+                StatisticsCustomerBillDetailVo detail = new StatisticsCustomerBillDetailVo();
+                detail.setDate(bill.getDate() == null ? "" : dateFormat.format(bill.getDate()));
+                detail.setReceiptNo(bill.getReceiptNo());
+                detail.setAmount(amount);
+                detail.setTicketCount(ticketCount);
+                detail.setStatus(bill.getStatus());
+                detail.setStatusName(BillStatus.getDescByCode(bill.getStatus()));
+                detail.setOutTicketTime(bill.getOutTicketTime() == null ? "" : bill.getOutTicketTime().toString());
+                detail.setRemark(bill.getRemark());
+                details.add(detail);
+            }
+
+            BigDecimal unsettledMoney = unsubmittedMoney.add(submittedUnpaidMoney);
+            vo.setTotalMoney(totalMoney);
+            vo.setSettledMoney(settledMoney);
+            vo.setUnsettledMoney(unsettledMoney);
+            vo.setUnsubmittedMoney(unsubmittedMoney);
+            vo.setSubmittedUnpaidMoney(submittedUnpaidMoney);
+            vo.setTotalTicket(totalTicket);
+            vo.setSettledTicket(settledTicket);
+            vo.setUnsettledTicket(unsubmittedTicket + submittedUnpaidTicket);
+            vo.setUnsubmittedTicket(unsubmittedTicket);
+            vo.setSubmittedUnpaidTicket(submittedUnpaidTicket);
+            vo.setPaymentStatus(buildPaymentStatus(totalMoney, settledMoney));
+            details.sort(Comparator.comparing(StatisticsCustomerBillDetailVo::getDate, Comparator.nullsLast(String::compareTo)).reversed());
+            vo.setDetails(details);
+            return vo;
+        }).collect(Collectors.toList());
+
+        monthlyList.sort((left, right) -> {
+            if ("未填写日期".equals(left.getMonth())) {
+                return 1;
+            }
+            if ("未填写日期".equals(right.getMonth())) {
+                return -1;
+            }
+            return right.getMonth().compareTo(left.getMonth());
+        });
+        return monthlyList;
+    }
+
+    private BigDecimal safeMoney(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    private int safeTicket(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private String buildPaymentStatus(BigDecimal totalMoney, BigDecimal settledMoney) {
+        if (settledMoney.compareTo(BigDecimal.ZERO) <= 0) {
+            return "未打款";
+        }
+        if (settledMoney.compareTo(totalMoney) < 0) {
+            return "部分打款";
+        }
+        return "已打款";
     }
 
     private List<StatisticsCustomerVo> translateStatisticsVo(List<SlCustomer> slCustomers) {

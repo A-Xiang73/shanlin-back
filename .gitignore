@@ -45,3 +45,13 @@ nbdist/
 !*/build/*.java
 !*/build/*.html
 !*/build/*.xml
+
+### Local backups & agent scratch
+backup/
+graphify-out/
+**/graphify-out/
+shanlin_ticket_local_bad_encoding_backup_*.sql
+shanlin_utf8mb4_source.sql
+findings*.md
+progress*.md
+task_plan*.md

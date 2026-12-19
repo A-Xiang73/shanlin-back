@@ -10,11 +10,13 @@
         <result property="receiptNo" column="receipt_no"/>
         <result property="invoiceUserId" column="invoice_user_id"/>
         <result property="customerId" column="customer_id"/>
+        <result property="regionCode" column="region_code"/>
         <result property="amount" column="amount"/>
         <result property="receiptType" column="receipt_type"/>
         <result property="status" column="status"/>
         <result property="img" column="img"/>
         <result property="ticketCount" column="ticket_count"/>
+        <result property="outTicketTime" column="out_ticket_time"/>
         <result property="createTime" column="create_time"/>
         <result property="updateTime" column="update_time"/>
         <result property="createBy" column="create_by"/>
@@ -23,7 +25,7 @@
     </resultMap>
 
     <sql id="selectSlReceiptBillVo">
-        select id, date, receipt_no, invoice_user_id, customer_id, amount, receipt_type, status, img, ticket_count, create_time, update_time, create_by, update_by, remark
+        select id, date, receipt_no, invoice_user_id, customer_id, region_code, amount, receipt_type, status, img, ticket_count, out_ticket_time, create_time, update_time, create_by, update_by, remark
         from sl_receipt_bill
     </sql>
 

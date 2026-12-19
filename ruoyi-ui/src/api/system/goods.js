@@ -42,3 +42,5 @@ export function delGoods(id) {
     method: 'delete'
   })
 }
+
+export const deleteGoods = delGoods

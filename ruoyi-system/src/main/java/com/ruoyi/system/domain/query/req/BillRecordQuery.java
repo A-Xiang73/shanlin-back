@@ -15,6 +15,11 @@ public class BillRecordQuery extends PageQuery {
     private String nickName;
 
     /**
+     * 商家名称
+     */
+    private String customerName;
+
+    /**
      * 交票状态
      */
     private Integer status;
@@ -61,6 +66,14 @@ public class BillRecordQuery extends PageQuery {
 
     public void setNickName(String nickName) {
         this.nickName = nickName;
+    }
+
+    public String getCustomerName() {
+        return customerName;
+    }
+
+    public void setCustomerName(String customerName) {
+        this.customerName = customerName;
     }
 
     public Long getUserId() {

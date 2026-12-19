@@ -11,6 +11,11 @@ public class BillRecordQueryParam {
      */
     private Set<Integer> statusSet;
 
+    /**
+     * 商家名称
+     */
+    private String customerName;
+
     public Set<Long> getUserIds() {
         return userIds;
     }
@@ -25,5 +30,13 @@ public class BillRecordQueryParam {
 
     public void setStatusSet(Set<Integer> statusSet) {
         this.statusSet = statusSet;
+    }
+
+    public String getCustomerName() {
+        return customerName;
+    }
+
+    public void setCustomerName(String customerName) {
+        this.customerName = customerName;
     }
 }

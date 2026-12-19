@@ -60,6 +60,14 @@ export function totalCustomerStatistics(query) {
   })
 }
 
+// 查询商家按月份对账明细
+export function getCustomerMonthlyStatistics(customerId) {
+  return request({
+    url: '/system/customer/statistics/monthly/' + customerId,
+    method: 'get'
+  })
+}
+
 
 
 // 导出顾客统计
