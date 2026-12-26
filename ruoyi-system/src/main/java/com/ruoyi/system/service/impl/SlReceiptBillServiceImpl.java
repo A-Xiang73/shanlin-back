@@ -1,6 +1,9 @@
 package com.ruoyi.system.service.impl;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -35,6 +38,7 @@ import com.ruoyi.system.domain.query.req.BillRecordQuery;
 import com.ruoyi.system.domain.query.req.BillSettledReq;
 import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
+import com.ruoyi.system.domain.vo.MerchantMonthlyTicketOverviewVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
 import com.ruoyi.system.domain.vo.TicketReminderDashboardVo;
@@ -45,6 +49,17 @@ import com.ruoyi.system.service.ISysUserService;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.compress.utils.Lists;
 import org.apache.poi.ss.formula.functions.T;
+import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.VerticalAlignment;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.util.StringUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -151,7 +166,8 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
         String idsJsonStr = JSONUtil.toJsonStr(idsSets);
         SlReceiptSubmissionRecord record = new SlReceiptSubmissionRecord();
         record.setId(IdUtil.getSnowflake().nextId());
-        record.setRecordDate(DateUtils.getNowDate());
+        LocalDate deliverDate = req.getOutTicketTime() != null ? req.getOutTicketTime() : LocalDate.now();
+        record.setRecordDate(Date.from(deliverDate.atStartOfDay(ZoneId.systemDefault()).toInstant()));
         Long operatorId = SecurityUtils.getUserId();
         record.setOperatorId(operatorId);
         record.setReceiptIds(idsJsonStr);
@@ -164,7 +180,7 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
             slReceiptBill.setStatus(BillStatus.SETTLING.getCode());
             slReceiptBill.setUpdateTime(DateUtils.getNowDate());
             slReceiptBill.setUpdateBy(operatorId.toString());
-            slReceiptBill.setOutTicketTime(LocalDate.now());
+            slReceiptBill.setOutTicketTime(deliverDate);
         });
         slReceiptSubmissionRecordMapper.insertSlReceiptSubmissionRecord(record);
 
@@ -295,7 +311,7 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
             throw new BaseException("参数错误");
         }
         //查询交票记录
-        slReceiptBillMapper.updateStatus(Sets.newHashSet(req.getIds()), BillStatus.SETTLED.getCode());
+        slReceiptBillMapper.updateSettledStatus(Sets.newHashSet(req.getIds()), BillStatus.SETTLED.getCode(), LocalDate.now());
 
         if(CollectionUtils.isNotEmpty(list)){
             List<SlReceiptBill> slReceiptBills = slReceiptBillMapper.selectBatchByIds(list);
@@ -306,6 +322,445 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
             }
         }
 
+    }
+
+    @Override
+    @Transactional(rollbackFor = {Exception.class, RuntimeException.class})
+    public AjaxResult quickPay(IdsReq req) {
+        if (req == null || CollectionUtils.isEmpty(req.getIds())) {
+            return AjaxResult.error("请选择需要确认打款的票据");
+        }
+        List<SlReceiptBill> bills = slReceiptBillMapper.selectBatchByIds(req.getIds());
+        if (CollectionUtils.isEmpty(bills)) {
+            return AjaxResult.error("未找到对应的票据记录");
+        }
+        Set<Long> targetIds = bills.stream()
+                .filter(b -> !Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()))
+                .map(SlReceiptBill::getId)
+                .collect(Collectors.toSet());
+        if (targetIds.isEmpty()) {
+            return AjaxResult.error("所选票据均已完成打款结算");
+        }
+        LocalDate payDate = req.getPaidTime() != null ? req.getPaidTime() : LocalDate.now();
+        slReceiptBillMapper.updateSettledStatus(targetIds, BillStatus.SETTLED.getCode(), payDate);
+
+        // 同步刷新包含这些票据的交票记录状态，确保与交票记录及首页提醒一致
+        BillRecordQueryParam recordParam = new BillRecordQueryParam();
+        recordParam.setStatusSet(Sets.newHashSet(BillStatus.SETTLING.getCode()));
+        List<SlReceiptSubmissionRecord> openRecords = slReceiptSubmissionRecordMapper.listParams(recordParam, null);
+        if (CollectionUtils.isNotEmpty(openRecords)) {
+            for (SlReceiptSubmissionRecord record : openRecords) {
+                List<Long> recordBillIds = parseReceiptIds(record.getReceiptIds());
+                if (CollectionUtils.isEmpty(recordBillIds)) {
+                    continue;
+                }
+                boolean touched = recordBillIds.stream().anyMatch(targetIds::contains);
+                if (!touched) {
+                    continue;
+                }
+                List<SlReceiptBill> recordBills = slReceiptBillMapper.selectBatchByIds(recordBillIds);
+                boolean allSettled = CollectionUtils.isNotEmpty(recordBills)
+                        && recordBills.stream().allMatch(b -> Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()));
+                if (allSettled) {
+                    record.setStatus(BillStatus.SETTLED.getCode());
+                    slReceiptSubmissionRecordMapper.updateSlReceiptSubmissionRecord(record);
+                }
+            }
+        }
+        return AjaxResult.success("已确认打款 " + targetIds.size() + " 笔票据");
+    }
+
+    @Override
+    public MerchantMonthlyTicketOverviewVo merchantMonthlyOverview(String customerName, String regionCode,
+                                                                   String monthRange, String statusFilter,
+                                                                   boolean onlyUnsettled) {
+        MerchantMonthlyTicketOverviewVo overview = new MerchantMonthlyTicketOverviewVo();
+
+        BillQueryParam queryParam = new BillQueryParam();
+        if (StringUtils.isNotBlank(regionCode)) {
+            queryParam.setRegionCode(regionCode.trim());
+        }
+        if (StringUtils.isNotBlank(customerName)) {
+            List<SlCustomer> matchedCustomers = slCustomerMapper.likeByName(customerName.trim());
+            if (CollectionUtils.isEmpty(matchedCustomers)) {
+                return overview;
+            }
+            queryParam.setCustomerIds(StreamUtils.toSet(matchedCustomers, SlCustomer::getId));
+        }
+
+        List<SlReceiptBill> rawBills = slReceiptBillMapper.listParams(queryParam, null);
+        if (CollectionUtils.isEmpty(rawBills)) {
+            return overview;
+        }
+        List<SlReceiptBillVo> allBillVos = translateVo(rawBills);
+        DateTimeFormatter ymFmt = DateTimeFormatter.ofPattern("yyyy-MM");
+
+        // 提取全部有票据数据的月份（最新靠左，降序排列）
+        List<String> allMonths = allBillVos.stream()
+                .filter(b -> b.getDate() != null)
+                .map(b -> toLocalDate(b.getDate()).format(ymFmt))
+                .distinct()
+                .sorted(Comparator.reverseOrder())
+                .collect(Collectors.toList());
+        overview.setAllMonths(allMonths);
+
+        List<String> visibleMonths = resolveVisibleMonths(allMonths, monthRange);
+        overview.setMonths(visibleMonths);
+        Set<String> visibleMonthSet = new HashSet<>(visibleMonths);
+
+        // 按商家聚合可见月份内的票据
+        Map<Long, List<SlReceiptBillVo>> byCustomer = allBillVos.stream()
+                .filter(b -> b.getCustomerId() != null && b.getDate() != null)
+                .filter(b -> visibleMonthSet.contains(toLocalDate(b.getDate()).format(ymFmt)))
+                .collect(Collectors.groupingBy(SlReceiptBillVo::getCustomerId, LinkedHashMap::new, Collectors.toList()));
+
+        List<MerchantMonthlyTicketOverviewVo.MerchantRowVo> merchantRows = new ArrayList<>();
+        for (Map.Entry<Long, List<SlReceiptBillVo>> entry : byCustomer.entrySet()) {
+            List<SlReceiptBillVo> customerBills = entry.getValue();
+            if (CollectionUtils.isEmpty(customerBills)) {
+                continue;
+            }
+            SlReceiptBillVo sample = customerBills.get(0);
+            MerchantMonthlyTicketOverviewVo.MerchantRowVo row = new MerchantMonthlyTicketOverviewVo.MerchantRowVo();
+            row.setCustomerId(String.valueOf(entry.getKey()));
+            row.setCustomerName(StringUtils.isNotBlank(sample.getCustomerName()) ? sample.getCustomerName() : "未知商家");
+            row.setRegionCode(sample.getRegionCode());
+            row.setRegionName(StringUtils.isNotBlank(sample.getRegionName()) ? sample.getRegionName() : "-");
+
+            Map<String, List<SlReceiptBillVo>> byMonth = customerBills.stream()
+                    .collect(Collectors.groupingBy(b -> toLocalDate(b.getDate()).format(ymFmt)));
+
+            boolean hasUnsubmitted = false;
+            boolean hasUnpaid = false;
+
+            for (String ym : visibleMonths) {
+                List<SlReceiptBillVo> monthBills = byMonth.get(ym);
+                if (CollectionUtils.isEmpty(monthBills)) {
+                    continue;
+                }
+                monthBills.sort((a, b) -> {
+                    if (a.getDate() == null && b.getDate() == null) return 0;
+                    if (a.getDate() == null) return 1;
+                    if (b.getDate() == null) return -1;
+                    return b.getDate().compareTo(a.getDate());
+                });
+
+                MerchantMonthlyTicketOverviewVo.MonthCellVo cell = buildMonthCell(ym, monthBills);
+                row.getMonthMap().put(ym, cell);
+
+                row.setTotalCount(row.getTotalCount() + cell.getTotalCount());
+                row.setTotalAmount(row.getTotalAmount().add(cell.getTotalAmount()));
+                row.setUnsubmittedCount(row.getUnsubmittedCount() + cell.getUnsubmittedCount());
+                row.setUnsubmittedAmount(row.getUnsubmittedAmount().add(cell.getUnsubmittedAmount()));
+                row.setUnpaidCount(row.getUnpaidCount() + cell.getUnpaidCount());
+                row.setUnpaidAmount(row.getUnpaidAmount().add(cell.getUnpaidAmount()));
+                row.setPaidCount(row.getPaidCount() + cell.getPaidCount());
+                row.setPaidAmount(row.getPaidAmount().add(cell.getPaidAmount()));
+                row.setUnsettledCount(row.getUnsettledCount() + cell.getUnsettledCount());
+                row.setUnsettledAmount(row.getUnsettledAmount().add(cell.getUnsettledAmount()));
+
+                if (cell.getUnsubmittedCount() > 0) {
+                    hasUnsubmitted = true;
+                }
+                if (cell.getUnpaidCount() > 0) {
+                    hasUnpaid = true;
+                }
+            }
+
+            if (row.getMonthMap().isEmpty()) {
+                continue;
+            }
+            if (onlyUnsettled && row.getUnsettledAmount().compareTo(BigDecimal.ZERO) <= 0 && row.getUnsettledCount() <= 0) {
+                continue;
+            }
+            if ("unsubmitted".equalsIgnoreCase(statusFilter) && !hasUnsubmitted) {
+                continue;
+            }
+            if ("unpaid".equalsIgnoreCase(statusFilter) && !hasUnpaid) {
+                continue;
+            }
+            if ("paid".equalsIgnoreCase(statusFilter) && (row.getUnsettledAmount().compareTo(BigDecimal.ZERO) > 0 || row.getUnsettledCount() > 0)) {
+                continue;
+            }
+
+            row.setTotalAmount(scale2(row.getTotalAmount()));
+            row.setUnsubmittedAmount(scale2(row.getUnsubmittedAmount()));
+            row.setUnpaidAmount(scale2(row.getUnpaidAmount()));
+            row.setPaidAmount(scale2(row.getPaidAmount()));
+            row.setUnsettledAmount(scale2(row.getUnsettledAmount()));
+            merchantRows.add(row);
+        }
+
+        // 默认按未打款/未结清金额降序排列
+        merchantRows.sort((a, b) -> {
+            int cmp = b.getUnsettledAmount().compareTo(a.getUnsettledAmount());
+            if (cmp != 0) return cmp;
+            int cntCmp = Integer.compare(b.getUnsettledCount(), a.getUnsettledCount());
+            if (cntCmp != 0) return cntCmp;
+            int totalCmp = b.getTotalAmount().compareTo(a.getTotalAmount());
+            if (totalCmp != 0) return totalCmp;
+            return a.getCustomerName().compareTo(b.getCustomerName());
+        });
+
+        MerchantMonthlyTicketOverviewVo.SummaryVo summary = new MerchantMonthlyTicketOverviewVo.SummaryVo();
+        summary.setMerchantCount(merchantRows.size());
+        for (MerchantMonthlyTicketOverviewVo.MerchantRowVo row : merchantRows) {
+            summary.setUnsettledAmount(summary.getUnsettledAmount().add(row.getUnsettledAmount()));
+            summary.setUnsettledCount(summary.getUnsettledCount() + row.getUnsettledCount());
+            summary.setUnsubmittedAmount(summary.getUnsubmittedAmount().add(row.getUnsubmittedAmount()));
+            summary.setUnsubmittedCount(summary.getUnsubmittedCount() + row.getUnsubmittedCount());
+            summary.setUnpaidAmount(summary.getUnpaidAmount().add(row.getUnpaidAmount()));
+            summary.setUnpaidCount(summary.getUnpaidCount() + row.getUnpaidCount());
+            summary.setPaidAmount(summary.getPaidAmount().add(row.getPaidAmount()));
+            summary.setPaidCount(summary.getPaidCount() + row.getPaidCount());
+        }
+        summary.setUnsettledAmount(scale2(summary.getUnsettledAmount()));
+        summary.setUnsubmittedAmount(scale2(summary.getUnsubmittedAmount()));
+        summary.setUnpaidAmount(scale2(summary.getUnpaidAmount()));
+        summary.setPaidAmount(scale2(summary.getPaidAmount()));
+
+        overview.setSummary(summary);
+        overview.setRows(merchantRows);
+        return overview;
+    }
+
+    @Override
+    public void exportMerchantMonthlyOverview(String customerName, String regionCode,
+                                              String monthRange, String statusFilter,
+                                              boolean onlyUnsettled, OutputStream outputStream) throws IOException {
+        MerchantMonthlyTicketOverviewVo overview = merchantMonthlyOverview(
+                customerName, regionCode, monthRange, statusFilter, onlyUnsettled);
+        List<String> months = overview.getMonths();
+
+        try (XSSFWorkbook wb = new XSSFWorkbook()) {
+            Sheet sheet = wb.createSheet("商家月度票据总览");
+
+            CellStyle headerStyle = wb.createCellStyle();
+            headerStyle.setAlignment(HorizontalAlignment.CENTER);
+            headerStyle.setVerticalAlignment(VerticalAlignment.CENTER);
+            headerStyle.setFillForegroundColor(IndexedColors.PALE_BLUE.getIndex());
+            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            setThinBorder(headerStyle);
+            Font headerFont = wb.createFont();
+            headerFont.setBold(true);
+            headerStyle.setFont(headerFont);
+
+            CellStyle textStyle = wb.createCellStyle();
+            textStyle.setAlignment(HorizontalAlignment.LEFT);
+            textStyle.setVerticalAlignment(VerticalAlignment.CENTER);
+            textStyle.setWrapText(true);
+            setThinBorder(textStyle);
+
+            CellStyle numStyle = wb.createCellStyle();
+            numStyle.setAlignment(HorizontalAlignment.RIGHT);
+            numStyle.setVerticalAlignment(VerticalAlignment.CENTER);
+            setThinBorder(numStyle);
+
+            Row header = sheet.createRow(0);
+            header.setHeightInPoints(26);
+            String[] fixedCols = {"商家名称", "地区", "未结清张数", "未结清金额(元)", "未交票张数", "已交待打款张数", "已打款张数"};
+            for (int i = 0; i < fixedCols.length; i++) {
+                Cell cell = header.createCell(i);
+                cell.setCellValue(fixedCols[i]);
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, i == 0 ? 24 * 256 : 15 * 256);
+            }
+            for (int i = 0; i < months.size(); i++) {
+                int colIdx = fixedCols.length + i;
+                Cell cell = header.createCell(colIdx);
+                cell.setCellValue(months.get(i));
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(colIdx, 26 * 256);
+            }
+
+            int rIdx = 1;
+            for (MerchantMonthlyTicketOverviewVo.MerchantRowVo mRow : overview.getRows()) {
+                Row row = sheet.createRow(rIdx++);
+                row.setHeightInPoints(34);
+                Cell c0 = row.createCell(0);
+                c0.setCellValue(mRow.getCustomerName());
+                c0.setCellStyle(textStyle);
+
+                Cell c1 = row.createCell(1);
+                c1.setCellValue(mRow.getRegionName());
+                c1.setCellStyle(textStyle);
+
+                Cell c2 = row.createCell(2);
+                c2.setCellValue(mRow.getUnsettledCount());
+                c2.setCellStyle(numStyle);
+
+                Cell c3 = row.createCell(3);
+                c3.setCellValue(mRow.getUnsettledAmount().doubleValue());
+                c3.setCellStyle(numStyle);
+
+                Cell c4 = row.createCell(4);
+                c4.setCellValue(mRow.getUnsubmittedCount());
+                c4.setCellStyle(numStyle);
+
+                Cell c5 = row.createCell(5);
+                c5.setCellValue(mRow.getUnpaidCount());
+                c5.setCellStyle(numStyle);
+
+                Cell c6 = row.createCell(6);
+                c6.setCellValue(mRow.getPaidCount());
+                c6.setCellStyle(numStyle);
+
+                for (int i = 0; i < months.size(); i++) {
+                    String ym = months.get(i);
+                    Cell mc = row.createCell(fixedCols.length + i);
+                    mc.setCellStyle(textStyle);
+                    MerchantMonthlyTicketOverviewVo.MonthCellVo cellVo = mRow.getMonthMap().get(ym);
+                    if (cellVo == null) {
+                        mc.setCellValue("");
+                    } else {
+                        mc.setCellValue(formatExportCellText(cellVo));
+                    }
+                }
+            }
+
+            sheet.createFreezePane(4, 1);
+            wb.write(outputStream);
+            outputStream.flush();
+        }
+    }
+
+    private List<String> resolveVisibleMonths(List<String> allMonths, String monthRange) {
+        if (CollectionUtils.isEmpty(allMonths) || StringUtils.isBlank(monthRange) || "all".equalsIgnoreCase(monthRange)) {
+            return allMonths;
+        }
+        if ("recent3".equalsIgnoreCase(monthRange)) {
+            return allMonths.subList(0, Math.min(3, allMonths.size()));
+        }
+        if ("recent6".equalsIgnoreCase(monthRange)) {
+            return allMonths.subList(0, Math.min(6, allMonths.size()));
+        }
+        if (monthRange.matches("^\\d{4}$")) {
+            String prefix = monthRange + "-";
+            return allMonths.stream().filter(m -> m.startsWith(prefix)).collect(Collectors.toList());
+        }
+        return allMonths;
+    }
+
+    private MerchantMonthlyTicketOverviewVo.MonthCellVo buildMonthCell(String ym, List<SlReceiptBillVo> bills) {
+        MerchantMonthlyTicketOverviewVo.MonthCellVo cell = new MerchantMonthlyTicketOverviewVo.MonthCellVo();
+        cell.setMonth(ym);
+        cell.setBills(bills);
+
+        int totalCount = 0;
+        BigDecimal totalAmt = BigDecimal.ZERO;
+        int unsubCount = 0;
+        BigDecimal unsubAmt = BigDecimal.ZERO;
+        int unpaidCount = 0;
+        BigDecimal unpaidAmt = BigDecimal.ZERO;
+        int paidCount = 0;
+        BigDecimal paidAmt = BigDecimal.ZERO;
+
+        Set<String> outDates = new TreeSet<>(Comparator.reverseOrder());
+        Set<String> paidDates = new TreeSet<>(Comparator.reverseOrder());
+
+        for (SlReceiptBillVo b : bills) {
+            int cnt = b.getTicketCount() == null ? 0 : b.getTicketCount();
+            BigDecimal amt = b.getAmount() == null ? BigDecimal.ZERO : b.getAmount();
+            totalCount += cnt;
+            totalAmt = totalAmt.add(amt);
+
+            if (b.getOutTicketTime() != null) {
+                outDates.add(b.getOutTicketTime().toString());
+            }
+            if (b.getPaidTime() != null) {
+                paidDates.add(b.getPaidTime().toString());
+            }
+
+            int st = b.getStatus() == null ? BillStatus.UNSETTLED.getCode() : b.getStatus();
+            if (st == BillStatus.UNSETTLED.getCode()) {
+                unsubCount += cnt;
+                unsubAmt = unsubAmt.add(amt);
+            } else if (st == BillStatus.SETTLING.getCode()) {
+                unpaidCount += cnt;
+                unpaidAmt = unpaidAmt.add(amt);
+            } else {
+                paidCount += cnt;
+                paidAmt = paidAmt.add(amt);
+            }
+        }
+
+        cell.setTotalCount(totalCount);
+        cell.setTotalAmount(scale2(totalAmt));
+        cell.setUnsubmittedCount(unsubCount);
+        cell.setUnsubmittedAmount(scale2(unsubAmt));
+        cell.setUnpaidCount(unpaidCount);
+        cell.setUnpaidAmount(scale2(unpaidAmt));
+        cell.setPaidCount(paidCount);
+        cell.setPaidAmount(scale2(paidAmt));
+        cell.setUnsettledCount(unsubCount + unpaidCount);
+        cell.setUnsettledAmount(scale2(unsubAmt.add(unpaidAmt)));
+
+        if (!outDates.isEmpty()) {
+            cell.setLatestOutTime(outDates.iterator().next());
+            cell.setMultiOut(outDates.size() > 1);
+        }
+        if (!paidDates.isEmpty()) {
+            cell.setLatestPaidTime(paidDates.iterator().next());
+        }
+
+        if (unsubCount == totalCount) {
+            cell.setCellKind("unsubmitted");
+        } else if (unpaidCount == totalCount) {
+            cell.setCellKind("unpaid");
+        } else if (paidCount == totalCount) {
+            cell.setCellKind("paid");
+        } else if (unsubCount > 0) {
+            cell.setCellKind("partial_sub");
+        } else {
+            cell.setCellKind("partial_pay");
+        }
+        return cell;
+    }
+
+    private String formatExportCellText(MerchantMonthlyTicketOverviewVo.MonthCellVo cell) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(cell.getTotalCount()).append("张 / ¥").append(cell.getTotalAmount().toPlainString()).append("\n");
+        String kind = cell.getCellKind();
+        if ("unsubmitted".equals(kind)) {
+            sb.append("未交票");
+        } else if ("unpaid".equals(kind)) {
+            sb.append("已交待打款");
+            if (StringUtils.isNotBlank(cell.getLatestOutTime())) {
+                sb.append(" (交").append(cell.getLatestOutTime()).append(")");
+            }
+        } else if ("paid".equals(kind)) {
+            sb.append("已打款");
+            if (StringUtils.isNotBlank(cell.getLatestOutTime())) {
+                sb.append(" 交").append(cell.getLatestOutTime());
+            }
+            if (StringUtils.isNotBlank(cell.getLatestPaidTime())) {
+                sb.append(" 结").append(cell.getLatestPaidTime());
+            }
+        } else if ("partial_sub".equals(kind)) {
+            int subCnt = cell.getUnpaidCount() + cell.getPaidCount();
+            sb.append("部分交票(").append(subCnt).append("/").append(cell.getTotalCount()).append(")");
+            if (StringUtils.isNotBlank(cell.getLatestOutTime())) {
+                sb.append(" 交").append(cell.getLatestOutTime());
+            }
+        } else {
+            sb.append("部分打款(").append(cell.getPaidCount()).append("/").append(cell.getTotalCount()).append(")");
+            if (StringUtils.isNotBlank(cell.getLatestOutTime())) {
+                sb.append(" 交").append(cell.getLatestOutTime());
+            }
+        }
+        return sb.toString();
+    }
+
+    private BigDecimal scale2(BigDecimal val) {
+        return val == null ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                : val.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private void setThinBorder(CellStyle style) {
+        style.setBorderTop(BorderStyle.THIN);
+        style.setBorderBottom(BorderStyle.THIN);
+        style.setBorderLeft(BorderStyle.THIN);
+        style.setBorderRight(BorderStyle.THIN);
     }
 
     private BillQueryParam buildBillQueryParams(BillPageQuery query) {
@@ -573,6 +1028,9 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
         if ((Objects.equals(status, BillStatus.SETTLING.getCode()) || Objects.equals(status, BillStatus.SETTLED.getCode()))
                 && slReceiptBill.getOutTicketTime() == null) {
             slReceiptBill.setOutTicketTime(LocalDate.now());
+        }
+        if (Objects.equals(status, BillStatus.SETTLED.getCode()) && slReceiptBill.getPaidTime() == null) {
+            slReceiptBill.setPaidTime(LocalDate.now());
         }
         slReceiptBill.setUpdateTime(DateUtils.getNowDate());
         return slReceiptBillMapper.updateSlReceiptBill(slReceiptBill);

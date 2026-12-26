@@ -81,7 +81,18 @@
         order by
             case when entry_type = 'OPENING' then 1 else 0 end asc,
             biz_date desc,
-            id desc
+            case entry_type
+                when 'SALE' then 1
+                when 'EXTRA_INCOME' then 2
+                when 'TICKET_CLEAR' then 3
+                when 'STOCK_ADJUST' then 4
+                when 'CASH_OUT' then 5
+                when 'STOCK_IN' then 6
+                when 'TRANSFER' then 7
+                else 8
+            end asc,
+            sort_order asc,
+            id asc
     </select>
 
     <select id="selectDistinctBooks" resultType="java.lang.String">

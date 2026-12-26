@@ -1,5 +1,7 @@
 package com.ruoyi.system.service;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.List;
 
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -12,6 +14,7 @@ import com.ruoyi.system.domain.query.req.BillRecordQuery;
 import com.ruoyi.system.domain.query.req.BillSettledReq;
 import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
+import com.ruoyi.system.domain.vo.MerchantMonthlyTicketOverviewVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
 import com.ruoyi.system.domain.vo.TicketReminderDashboardVo;
@@ -92,6 +95,16 @@ public interface ISlReceiptBillService
     List<BillGroupVo> deliverGroup(Long recordId);
 
     void batchSettle(BillSettledReq req);
+
+    AjaxResult quickPay(IdsReq req);
+
+    MerchantMonthlyTicketOverviewVo merchantMonthlyOverview(String customerName, String regionCode,
+                                                            String monthRange, String statusFilter,
+                                                            boolean onlyUnsettled);
+
+    void exportMerchantMonthlyOverview(String customerName, String regionCode,
+                                       String monthRange, String statusFilter,
+                                       boolean onlyUnsettled, OutputStream outputStream) throws IOException;
 
     TicketReminderDashboardVo ticketReminders();
 }

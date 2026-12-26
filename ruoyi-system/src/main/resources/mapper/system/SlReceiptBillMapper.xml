@@ -12,11 +12,13 @@
         <result property="customerId" column="customer_id"/>
         <result property="regionCode" column="region_code"/>
         <result property="amount" column="amount"/>
+        <result property="paidAmount" column="paid_amount"/>
         <result property="receiptType" column="receipt_type"/>
         <result property="status" column="status"/>
         <result property="img" column="img"/>
         <result property="ticketCount" column="ticket_count"/>
         <result property="outTicketTime" column="out_ticket_time"/>
+        <result property="paidTime" column="paid_time"/>
         <result property="createTime" column="create_time"/>
         <result property="updateTime" column="update_time"/>
         <result property="createBy" column="create_by"/>
@@ -25,7 +27,7 @@
     </resultMap>
 
     <sql id="selectSlReceiptBillVo">
-        select id, date, receipt_no, invoice_user_id, customer_id, region_code, amount, receipt_type, status, img, ticket_count, out_ticket_time, create_time, update_time, create_by, update_by, remark
+        select id, date, receipt_no, invoice_user_id, customer_id, region_code, amount, paid_amount, receipt_type, status, img, ticket_count, out_ticket_time, paid_time, create_time, update_time, create_by, update_by, remark
         from sl_receipt_bill
     </sql>
 
@@ -155,11 +157,13 @@
             <if test="customerId != null">customer_id = #{customerId},</if>
             <if test="regionCode != null">region_code = #{regionCode},</if>
             <if test="amount != null">amount = #{amount},</if>
+            <if test="paidAmount != null">paid_amount = #{paidAmount},</if>
             <if test="receiptType != null">receipt_type = #{receiptType},</if>
             <if test="status != null">status = #{status},</if>
             <if test="img != null">img = #{img},</if>
             <if test="ticketCount != null">ticket_count = #{ticketCount},</if>
             <if test="outTicketTime != null">out_ticket_time = #{outTicketTime},</if>
+            <if test="paidTime != null">paid_time = #{paidTime},</if>
             <if test="createTime != null">create_time = #{createTime},</if>
             <if test="updateTime != null">update_time = #{updateTime},</if>
             <if test="createBy != null">create_by = #{createBy},</if>
@@ -171,6 +175,18 @@
     <update id="updateStatus">
         update sl_receipt_bill
         set status = #{statusCode}
+        where id in
+        <foreach item="id" collection="idsSets" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </update>
+    <update id="updateSettledStatus">
+        update sl_receipt_bill
+        set status = #{statusCode},
+            paid_time = #{paidTime},
+            paid_amount = amount,
+            out_ticket_time = COALESCE(out_ticket_time, #{paidTime}),
+            update_time = NOW()
         where id in
         <foreach item="id" collection="idsSets" open="(" separator="," close=")">
             #{id}

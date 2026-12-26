@@ -17,7 +17,8 @@ import com.ruoyi.system.domain.vo.MonthlyLedgerListVo;
 public interface ISlMonthlyLedgerService {
 
     MonthlyLedgerListVo queryLedgerList(String ledgerBook, String ledgerMonth, LocalDate startDate,
-                                        LocalDate endDate, List<String> entryTypes, String keyword);
+                                        LocalDate endDate, List<String> entryTypes, String keyword,
+                                        boolean allMonths);
 
     MonthlyLedgerDailyVo queryDailySummary(String ledgerBook, String ledgerMonth);
 

@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 
 import cn.hutool.core.util.IdUtil;
+import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -28,12 +29,18 @@ import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.HorizontalAlignment;
-import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.AreaReference;
+import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
+import org.apache.poi.xssf.usermodel.XSSFFont;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.apache.poi.xssf.usermodel.XSSFTable;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -73,14 +80,15 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
 
     @Override
     public MonthlyLedgerListVo queryLedgerList(String ledgerBook, String ledgerMonth, LocalDate startDate,
-                                               LocalDate endDate, List<String> entryTypes, String keyword) {
+                                               LocalDate endDate, List<String> entryTypes, String keyword,
+                                               boolean allMonths) {
         String book = normalizeBook(ledgerBook);
-        String month = normalizeMonth(ledgerMonth);
+        String month = allMonths ? null : normalizeMonth(ledgerMonth);
         List<SlMonthlyLedger> rows = ledgerMapper.selectList(book, month, startDate, endDate, entryTypes, keyword);
 
         MonthlyLedgerListVo vo = new MonthlyLedgerListVo();
         vo.setLedgerBook(book);
-        vo.setLedgerMonth(month);
+        vo.setLedgerMonth(allMonths ? "ALL" : month);
         vo.setRows(rows);
         vo.setSubtotal(calculateSubtotal(rows));
         vo.setBooks(loadBookOptions(book));
@@ -161,6 +169,12 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
         }
         if (ledger.getBizDate() == null) {
             ledger.setBizDate(existing.getBizDate());
+        }
+        // 根据记录实际业务日期同步所属账期，避免跨月编辑时误改月份
+        if (ledger.getBizDate() != null) {
+            ledger.setLedgerMonth(ledger.getBizDate().format(MONTH_FMT));
+        } else if (StringUtils.isBlank(ledger.getLedgerMonth())) {
+            ledger.setLedgerMonth(existing.getLedgerMonth());
         }
         if (StringUtils.isBlank(ledger.getEntryType())) {
             ledger.setEntryType(existing.getEntryType());
@@ -397,32 +411,78 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
     public void exportToExcel(String ledgerBook, String ledgerMonth, OutputStream outputStream) throws IOException {
         String book = normalizeBook(ledgerBook);
         String month = normalizeMonth(ledgerMonth);
-        MonthlyLedgerListVo listVo = queryLedgerList(book, month, null, null, null, null);
+        MonthlyLedgerListVo listVo = queryLedgerList(book, month, null, null, null, null, false);
         MonthlyLedgerDailyVo dailyVo = queryDailySummary(book, month);
 
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
-            CellStyle headerStyle = createHeaderStyle(wb);
-            CellStyle textStyle = createDataStyle(wb, HorizontalAlignment.CENTER);
-            CellStyle numStyle = createNumberStyle(wb);
-            CellStyle totalStyle = createTotalStyle(wb);
+            // ===== 与原《宜宾xxxx年xx月.xlsx》完全一致的配色 =====
+            // 汇总表头（Excel 表格样式 Medium2 / 主题 accent1）、快照与每日汇总表头（深蓝）
+            XSSFColor tableHeaderColor = createColor(0x15, 0x60, 0x82);
+            XSSFColor darkHeaderColor = createColor(0x1F, 0x4E, 0x7A);
+            // 隔行浅蓝底色、损蛋卖出列浅蓝底色
+            XSSFColor bandColor = createColor(0xC0, 0xE6, 0xF5);
+            // 汇总表格浅蓝边框线
+            XSSFColor borderBlueColor = createColor(0x44, 0xB3, 0xE0);
+            XSSFColor whiteColor = createColor(0xFF, 0xFF, 0xFF);
+            XSSFColor redColor = createColor(0xFF, 0x00, 0x00);
+            XSSFColor blackColor = createColor(0x00, 0x00, 0x00);
 
-            // ========== Sheet 1: 汇总 ==========
-            Sheet s1 = wb.createSheet("汇总");
+            Font fontNormal = createChineseFont(wb, 11, false, null);
+            Font fontRed = createChineseFont(wb, 11, false, redColor);
+            Font fontBoldBlack = createChineseFont(wb, 11, true, null);
+            Font fontHeaderWhite = createChineseFont(wb, 11, true, whiteColor);
+            Font fontTotalBlack = createChineseFont(wb, 16, false, null);
+            Font fontTotalRed = createChineseFont(wb, 16, false, redColor);
+
+            String fmtDate = "yyyy-mm-dd";
+            String fmtMoney = "#,##0.00";
+            String fmtInt = "#,##0";
+            String fmtWeight = "#,##0.0";
+
+            // ========== Sheet 1: 汇总（完全对齐原表：16 列、隔行浅蓝、红字非销售行） ==========
+            XSSFSheet s1 = wb.createSheet("汇总");
             String[] s1Headers = {
-                    "日期", "类型", "姓名/摘要", "现金+微信", "现金", "微信",
-                    "票", "票钱", "出库", "入库", "卖出", "误差",
-                    "库存变动", "损蛋卖出", "不计入提成好蛋", "进货数量", "备注"
+                    "日期", "姓名", "现金+微信", "现金", "微信", "票", "票钱",
+                    "出库", "入库", "卖出", "误差", "库存", "损蛋卖出",
+                    "不计入提成好蛋", "进货数量", "备注"
             };
+            double[] s1Widths = {
+                    16.125, 20.75, 15.75, 10.75, 15.75, 8.875, 12.75, 12.75,
+                    12.75, 10.75, 8.875, 23.5, 15.75, 12.75, 8.875, 30.75
+            };
+            CellStyle summaryHeaderStyle = buildCellStyle(wb, fontHeaderWhite,
+                    HorizontalAlignment.CENTER, VerticalAlignment.CENTER,
+                    tableHeaderColor, null, true, true, true, true, borderBlueColor);
             Row h1 = s1.createRow(0);
-            h1.setHeightInPoints(24);
             for (int i = 0; i < s1Headers.length; i++) {
                 Cell cell = h1.createCell(i);
                 cell.setCellValue(s1Headers[i]);
-                cell.setCellStyle(headerStyle);
-                s1.setColumnWidth(i, (i == 2 || i == 16) ? 18 * 256 : 13 * 256);
+                cell.setCellStyle(summaryHeaderStyle);
+                s1.setColumnWidth(i, (int) Math.round(s1Widths[i] * 256));
+            }
+
+            // 行样式：[隔行底色][是否红字][列]
+            CellStyle[][][] summaryDataStyles = new CellStyle[2][2][16];
+            for (int band = 0; band < 2; band++) {
+                for (int red = 0; red < 2; red++) {
+                    for (int col = 0; col < 16; col++) {
+                        XSSFColor fill = (band == 1 || col == 12) ? bandColor : null;
+                        String fmt = null;
+                        if (col == 0) {
+                            fmt = fmtDate;
+                        } else if (col == 2 || col == 10 || col == 11) {
+                            fmt = fmtMoney;
+                        }
+                        summaryDataStyles[band][red][col] = buildCellStyle(wb,
+                                red == 1 ? fontRed : fontNormal,
+                                HorizontalAlignment.CENTER, VerticalAlignment.TOP,
+                                fill, fmt, false, true, col == 0, col == 15, borderBlueColor);
+                    }
+                }
             }
 
             List<SlMonthlyLedger> exportRows = new ArrayList<>(listVo.getRows());
+            // 排序与原表一致：期初在前，其后按日期、导入/录入顺序（sortOrder）排列
             exportRows.sort((a, b) -> {
                 int oa = TYPE_OPENING.equals(a.getEntryType()) ? 0 : 1;
                 int ob = TYPE_OPENING.equals(b.getEntryType()) ? 0 : 1;
@@ -437,118 +497,326 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
                 return Long.compare(a.getId() == null ? 0L : a.getId(), b.getId() == null ? 0L : b.getId());
             });
 
+            // 期初行的“库存”为直接录入值，原表使用常规格式（不带千分位）
+            CellStyle openingStockStyle = buildCellStyle(wb, fontNormal,
+                    HorizontalAlignment.CENTER, VerticalAlignment.TOP,
+                    bandColor, null, false, true, false, false, borderBlueColor);
+
             int rIdx = 1;
-            for (SlMonthlyLedger item : exportRows) {
+            for (int i = 0; i < exportRows.size(); i++) {
+                SlMonthlyLedger item = exportRows.get(i);
                 Row row = s1.createRow(rIdx++);
-                setTextCell(row, 0, item.getBizDate() != null ? item.getBizDate().format(DATE_FMT) : "", textStyle);
-                setTextCell(row, 1, entryTypeLabel(item.getEntryType()), textStyle);
-                setTextCell(row, 2, item.getSubjectName(), textStyle);
-                setNumCell(row, 3, item.getCashWechatTotal(), numStyle);
-                setNumCell(row, 4, item.getCashAmount(), numStyle);
-                setNumCell(row, 5, item.getWechatAmount(), numStyle);
-                setIntCell(row, 6, item.getTicketCount(), numStyle);
-                setNumCell(row, 7, item.getTicketAmount(), numStyle);
-                setNumCell(row, 8, item.getOutWeight(), numStyle);
-                setNumCell(row, 9, item.getInWeight(), numStyle);
-                setNumCell(row, 10, item.getSoldWeight(), numStyle);
-                setNumCell(row, 11, item.getWeightError(), numStyle);
-                setNumCell(row, 12, item.getStockChange(), numStyle);
-                setNumCell(row, 13, item.getDamagedSoldWeight(), numStyle);
-                setNumCell(row, 14, item.getNoCommissionWeight(), numStyle);
-                setIntCell(row, 15, item.getPurchaseBoxes(), numStyle);
-                setTextCell(row, 16, item.getRemark(), textStyle);
+                row.setHeightInPoints(13.9f);
+                // 原表：销售/期初行为黑字，其余有数据的行（入库、消票、收款、转账等）整行红字
+                boolean red = !(TYPE_OPENING.equals(item.getEntryType()) || TYPE_SALE.equals(item.getEntryType()))
+                        && ledgerRowHasValue(item);
+                CellStyle[] cs = summaryDataStyles[i % 2 == 0 ? 1 : 0][red ? 1 : 0];
+
+                Cell cDate = row.createCell(0);
+                if (item.getBizDate() != null) {
+                    cDate.setCellValue(item.getBizDate());
+                }
+                cDate.setCellStyle(cs[0]);
+
+                Cell cName = row.createCell(1);
+                if (StringUtils.isNotBlank(item.getSubjectName())) {
+                    cName.setCellValue(item.getSubjectName());
+                }
+                cName.setCellStyle(cs[1]);
+
+                writeNumCell(row, 2, item.getCashWechatTotal(), cs[2]);
+                writeNumIfNotZero(row, 3, item.getCashAmount(), cs[3]);
+                writeNumIfNotZero(row, 4, item.getWechatAmount(), cs[4]);
+                writeIntIfNotZero(row, 5, item.getTicketCount(), cs[5]);
+                writeNumIfNotZero(row, 6, item.getTicketAmount(), cs[6]);
+                writeNumIfNotZero(row, 7, item.getOutWeight(), cs[7]);
+                writeNumIfNotZero(row, 8, item.getInWeight(), cs[8]);
+                writeNumIfNotZero(row, 9, item.getSoldWeight(), cs[9]);
+                writeNumCell(row, 10, item.getWeightError(), cs[10]);
+                writeNumCell(row, 11, item.getStockChange(),
+                        TYPE_OPENING.equals(item.getEntryType()) ? openingStockStyle : cs[11]);
+                writeNumIfNotZero(row, 12, item.getDamagedSoldWeight(), cs[12]);
+                writeNumIfNotZero(row, 13, item.getNoCommissionWeight(), cs[13]);
+                writeIntIfNotZero(row, 14, item.getPurchaseBoxes(), cs[14]);
+                Cell cRemark = row.createCell(15);
+                if (StringUtils.isNotBlank(item.getRemark())) {
+                    cRemark.setCellValue(item.getRemark());
+                }
+                cRemark.setCellStyle(cs[15]);
             }
 
-            MonthlyLedgerListVo.SubtotalVo sub = listVo.getSubtotal();
-            Row totalRow1 = s1.createRow(rIdx);
-            setTextCell(totalRow1, 0, "总汇总", totalStyle);
-            setTextCell(totalRow1, 1, "", totalStyle);
-            setTextCell(totalRow1, 2, "共 " + listVo.getRows().size() + " 条", totalStyle);
-            setNumCell(totalRow1, 3, sub.getCashWechatTotal(), totalStyle);
-            setNumCell(totalRow1, 4, sub.getCashAmount(), totalStyle);
-            setNumCell(totalRow1, 5, sub.getWechatAmount(), totalStyle);
-            setIntCell(totalRow1, 6, sub.getTicketCount(), totalStyle);
-            setNumCell(totalRow1, 7, sub.getTicketAmount(), totalStyle);
-            setNumCell(totalRow1, 8, sub.getOutWeight(), totalStyle);
-            setNumCell(totalRow1, 9, sub.getInWeight(), totalStyle);
-            setNumCell(totalRow1, 10, sub.getSoldWeight(), totalStyle);
-            setNumCell(totalRow1, 11, sub.getWeightError(), totalStyle);
-            setNumCell(totalRow1, 12, sub.getStockChange(), totalStyle);
-            setNumCell(totalRow1, 13, sub.getDamagedSoldWeight(), totalStyle);
-            setNumCell(totalRow1, 14, sub.getNoCommissionWeight(), totalStyle);
-            setIntCell(totalRow1, 15, sub.getPurchaseBoxes(), totalStyle);
-            setTextCell(totalRow1, 16, "", totalStyle);
-            s1.createFreezePane(0, 1);
+            // 与原表一致创建 Excel 表格（ListObject，表1 / TableStyleMedium2）：
+            // 向下滚动时，列标栏会显示表头文字（日期、姓名……）而不是 A、B、C……
+            if (!exportRows.isEmpty()) {
+                String tableRef = "A1:P" + (exportRows.size() + 1);
+                XSSFTable summaryTable = s1.createTable(new AreaReference(tableRef, SpreadsheetVersion.EXCEL2007));
+                summaryTable.setDisplayName("表1");
+                summaryTable.setName("表1");
+                summaryTable.setStyleName("TableStyleMedium2");
+                summaryTable.getCTTable().getTableStyleInfo().setShowRowStripes(true);
+                summaryTable.getCTTable().getTableStyleInfo().setShowColumnStripes(false);
+                summaryTable.getCTTable().getTableStyleInfo().setShowFirstColumn(false);
+                summaryTable.getCTTable().getTableStyleInfo().setShowLastColumn(false);
+                summaryTable.getCTTable().addNewAutoFilter().setRef(tableRef);
+            }
 
-            // ========== Sheet 2: 每日汇总 ==========
+            // 总汇总行（原表：16 号字、无加粗、部分列红字）
+            MonthlyLedgerListVo.SubtotalVo sub = listVo.getSubtotal();
+            boolean[] totalRedCols = {true, false, true, true, true, false, true, false, false, false, false, true, true, false, false, false};
+            CellStyle[] totalStyles = new CellStyle[16];
+            for (int col = 0; col < 16; col++) {
+                totalStyles[col] = buildCellStyle(wb,
+                        totalRedCols[col] ? fontTotalRed : fontTotalBlack,
+                        HorizontalAlignment.CENTER, VerticalAlignment.TOP,
+                        null, col == 11 ? "0.00" : null,
+                        false, true, col == 0, col == 15, borderBlueColor);
+            }
+            Row totalRow1 = s1.createRow(rIdx++);
+            totalRow1.setHeightInPoints(23.25f);
+            Cell tTitle = totalRow1.createCell(0);
+            tTitle.setCellValue("总汇总");
+            tTitle.setCellStyle(totalStyles[0]);
+            totalRow1.createCell(1).setCellStyle(totalStyles[1]);
+            writeNumCell(totalRow1, 2, sub.getCashWechatTotal(), totalStyles[2]);
+            writeNumCell(totalRow1, 3, sub.getCashAmount(), totalStyles[3]);
+            writeNumCell(totalRow1, 4, sub.getWechatAmount(), totalStyles[4]);
+            writeIntCell(totalRow1, 5, sub.getTicketCount(), totalStyles[5]);
+            writeNumCell(totalRow1, 6, sub.getTicketAmount(), totalStyles[6]);
+            writeNumCell(totalRow1, 7, sub.getOutWeight(), totalStyles[7]);
+            writeNumCell(totalRow1, 8, sub.getInWeight(), totalStyles[8]);
+            writeNumCell(totalRow1, 9, sub.getSoldWeight(), totalStyles[9]);
+            writeNumCell(totalRow1, 10, sub.getWeightError(), totalStyles[10]);
+            writeNumCell(totalRow1, 11, sub.getStockChange(), totalStyles[11]);
+            writeNumCell(totalRow1, 12, sub.getDamagedSoldWeight(), totalStyles[12]);
+            writeNumCell(totalRow1, 13, sub.getNoCommissionWeight(), totalStyles[13]);
+            writeIntCell(totalRow1, 14, sub.getPurchaseBoxes(), totalStyles[14]);
+            totalRow1.createCell(15).setCellStyle(totalStyles[15]);
+
+            // 空行
+            Row spacer = s1.createRow(rIdx++);
+            spacer.setHeightInPoints(13.9f);
+
+            // 快照区（原表底部：深蓝表头、粗体两行快照）
+            CellStyle snapHeaderStyle = buildCellStyle(wb, fontHeaderWhite,
+                    HorizontalAlignment.CENTER, VerticalAlignment.CENTER,
+                    darkHeaderColor, null, true, true, true, true, blackColor);
+            String[] snapHeaders = {"快照日期", "票余额", "票钱余额", "钱余额", "开票", "消票", "业务收款", "额外收钱", "当日收现", "卖出(斤)"};
+            Row snapHeader = s1.createRow(rIdx++);
+            snapHeader.setHeightInPoints(13.9f);
+            for (int c = 0; c < snapHeaders.length; c++) {
+                Cell cell = snapHeader.createCell(c);
+                cell.setCellValue(snapHeaders[c]);
+                cell.setCellStyle(snapHeaderStyle);
+            }
+            String[] snapFormats = {fmtDate, fmtInt, fmtMoney, fmtMoney, fmtInt, fmtInt, fmtMoney, fmtMoney, fmtMoney, fmtMoney};
+            CellStyle[] snapStyles = new CellStyle[10];
+            for (int c = 0; c < 10; c++) {
+                snapStyles[c] = buildCellStyle(wb, fontBoldBlack,
+                        c == 0 ? HorizontalAlignment.CENTER : null, VerticalAlignment.CENTER,
+                        null, snapFormats[c], true, true, true, true, blackColor);
+            }
+            List<MonthlyLedgerDailyVo.DailyRowVo> dailyRows = dailyVo.getDailyRows();
+            int latestIdx = -1;
+            if (dailyRows != null) {
+                for (int i = 0; i < dailyRows.size(); i++) {
+                    if (dailyRows.get(i).isHasData()) {
+                        latestIdx = i;
+                    }
+                }
+            }
+            MonthlyLedgerDailyVo.DailyRowVo latestSnap = latestIdx >= 0 ? dailyRows.get(latestIdx) : null;
+            MonthlyLedgerDailyVo.DailyRowVo prevSnap = latestIdx > 0 ? dailyRows.get(latestIdx - 1) : null;
+            writeSnapshotRow(s1, rIdx++, snapStyles, latestSnap);
+            writeSnapshotRow(s1, rIdx++, snapStyles, prevSnap);
+
+            // ========== Sheet 2: 每日汇总（原表 17 列 + 期初核对） ==========
             Sheet s2 = wb.createSheet("每日汇总");
             String[] s2Headers = {
                     "日期", "开票", "消票", "开票金额", "消票金额", "票余额", "票钱余额",
                     "业务收款", "额外收钱", "当日收现", "资金转出转入", "净现金流", "钱余额",
-                    "卖出(斤)", "损蛋(斤)", "误差(斤)", "不计入提成好蛋(斤)", "库存余额(斤)"
+                    "卖出(斤)", "损蛋(斤)", "误差(斤)", "不计入提成好蛋(斤)"
             };
+            double[] s2Widths = {
+                    12.625, 8.625, 8.625, 11.625, 11.625, 10.625, 12.625,
+                    11.625, 11.625, 10.625, 13.625, 12.625, 12.625,
+                    10.625, 9.625, 9.625, 11.625
+            };
+            CellStyle dailyHeaderStyle = buildCellStyle(wb, fontHeaderWhite,
+                    HorizontalAlignment.CENTER, VerticalAlignment.CENTER,
+                    darkHeaderColor, null, true, true, true, true, blackColor);
             Row h2 = s2.createRow(0);
-            h2.setHeightInPoints(24);
+            h2.setHeightInPoints(30f);
             for (int i = 0; i < s2Headers.length; i++) {
                 Cell cell = h2.createCell(i);
                 cell.setCellValue(s2Headers[i]);
-                cell.setCellStyle(headerStyle);
-                s2.setColumnWidth(i, i == 0 ? 14 * 256 : 15 * 256);
+                cell.setCellStyle(dailyHeaderStyle);
+                s2.setColumnWidth(i, (int) Math.round(s2Widths[i] * 256));
+            }
+            s2.setColumnWidth(19, (int) Math.round(9.25 * 256));
+
+            String[] dailyFormats = {
+                    fmtDate, fmtInt, fmtInt, fmtMoney, fmtMoney, fmtInt, fmtMoney,
+                    fmtMoney, fmtMoney, fmtMoney, fmtMoney, fmtMoney, fmtMoney,
+                    fmtWeight, fmtWeight, fmtWeight, fmtWeight
+            };
+            CellStyle[] dailyStyles = new CellStyle[17];
+            for (int c = 0; c < 17; c++) {
+                dailyStyles[c] = buildCellStyle(wb, fontNormal,
+                        c == 0 ? HorizontalAlignment.CENTER : null, VerticalAlignment.CENTER,
+                        null, dailyFormats[c], true, true, true, true, blackColor);
             }
 
             int dIdx = 1;
-            for (MonthlyLedgerDailyVo.DailyRowVo dr : dailyVo.getDailyRows()) {
-                Row row = s2.createRow(dIdx++);
-                setTextCell(row, 0, dr.getBizDate(), textStyle);
-                if (!dr.isHasData()) {
-                    for (int c = 1; c < s2Headers.length; c++) {
-                        setTextCell(row, c, "", textStyle);
+            if (dailyRows != null) {
+                for (MonthlyLedgerDailyVo.DailyRowVo dr : dailyRows) {
+                    Row row = s2.createRow(dIdx++);
+                    Cell cDate = row.createCell(0);
+                    LocalDate bizDate = parseBizDate(dr.getBizDate());
+                    if (bizDate != null) {
+                        cDate.setCellValue(bizDate);
                     }
-                    continue;
+                    cDate.setCellStyle(dailyStyles[0]);
+                    if (!dr.isHasData()) {
+                        for (int c = 1; c < 17; c++) {
+                            row.createCell(c).setCellStyle(dailyStyles[c]);
+                        }
+                        continue;
+                    }
+                    writeIntCell(row, 1, dr.getIssueTicket(), dailyStyles[1]);
+                    writeIntCell(row, 2, dr.getClearTicket(), dailyStyles[2]);
+                    writeNumCell(row, 3, dr.getIssueTicketAmount(), dailyStyles[3]);
+                    writeNumCell(row, 4, dr.getClearTicketAmount(), dailyStyles[4]);
+                    writeIntCell(row, 5, dr.getTicketBalance(), dailyStyles[5]);
+                    writeNumCell(row, 6, dr.getTicketAmountBalance(), dailyStyles[6]);
+                    writeNumCell(row, 7, dr.getBusinessReceive(), dailyStyles[7]);
+                    writeNumCell(row, 8, dr.getExtraReceive(), dailyStyles[8]);
+                    writeNumCell(row, 9, dr.getDailyReceive(), dailyStyles[9]);
+                    writeNumCell(row, 10, dr.getCashTransfer(), dailyStyles[10]);
+                    writeNumCell(row, 11, dr.getNetCashFlow(), dailyStyles[11]);
+                    writeNumCell(row, 12, dr.getMoneyBalance(), dailyStyles[12]);
+                    writeNumCell(row, 13, dr.getSoldWeight(), dailyStyles[13]);
+                    writeNumCell(row, 14, dr.getDamagedSoldWeight(), dailyStyles[14]);
+                    writeNumCell(row, 15, dr.getWeightError(), dailyStyles[15]);
+                    writeNumCell(row, 16, dr.getNoCommissionWeight(), dailyStyles[16]);
                 }
-                setIntCell(row, 1, dr.getIssueTicket(), numStyle);
-                setIntCell(row, 2, dr.getClearTicket(), numStyle);
-                setNumCell(row, 3, dr.getIssueTicketAmount(), numStyle);
-                setNumCell(row, 4, dr.getClearTicketAmount(), numStyle);
-                setIntCell(row, 5, dr.getTicketBalance(), numStyle);
-                setNumCell(row, 6, dr.getTicketAmountBalance(), numStyle);
-                setNumCell(row, 7, dr.getBusinessReceive(), numStyle);
-                setNumCell(row, 8, dr.getExtraReceive(), numStyle);
-                setNumCell(row, 9, dr.getDailyReceive(), numStyle);
-                setNumCell(row, 10, dr.getCashTransfer(), numStyle);
-                setNumCell(row, 11, dr.getNetCashFlow(), numStyle);
-                setNumCell(row, 12, dr.getMoneyBalance(), numStyle);
-                setNumCell(row, 13, dr.getSoldWeight(), numStyle);
-                setNumCell(row, 14, dr.getDamagedSoldWeight(), numStyle);
-                setNumCell(row, 15, dr.getWeightError(), numStyle);
-                setNumCell(row, 16, dr.getNoCommissionWeight(), numStyle);
-                setNumCell(row, 17, dr.getStockBalance(), numStyle);
             }
 
-            MonthlyLedgerDailyVo.DailyRowVo mt = dailyVo.getMonthTotal();
-            Row totalRow2 = s2.createRow(dIdx);
-            setTextCell(totalRow2, 0, "当月合计/期末", totalStyle);
-            setIntCell(totalRow2, 1, mt.getIssueTicket(), totalStyle);
-            setIntCell(totalRow2, 2, mt.getClearTicket(), totalStyle);
-            setNumCell(totalRow2, 3, mt.getIssueTicketAmount(), totalStyle);
-            setNumCell(totalRow2, 4, mt.getClearTicketAmount(), totalStyle);
-            setIntCell(totalRow2, 5, mt.getTicketBalance(), totalStyle);
-            setNumCell(totalRow2, 6, mt.getTicketAmountBalance(), totalStyle);
-            setNumCell(totalRow2, 7, mt.getBusinessReceive(), totalStyle);
-            setNumCell(totalRow2, 8, mt.getExtraReceive(), totalStyle);
-            setNumCell(totalRow2, 9, mt.getDailyReceive(), totalStyle);
-            setNumCell(totalRow2, 10, mt.getCashTransfer(), totalStyle);
-            setNumCell(totalRow2, 11, mt.getNetCashFlow(), totalStyle);
-            setNumCell(totalRow2, 12, mt.getMoneyBalance(), totalStyle);
-            setNumCell(totalRow2, 13, mt.getSoldWeight(), totalStyle);
-            setNumCell(totalRow2, 14, mt.getDamagedSoldWeight(), totalStyle);
-            setNumCell(totalRow2, 15, mt.getWeightError(), totalStyle);
-            setNumCell(totalRow2, 16, mt.getNoCommissionWeight(), totalStyle);
-            setNumCell(totalRow2, 17, mt.getStockBalance(), totalStyle);
+            // 期初核对（S/T 列，原表同位置）
+            CellStyle openingTitleStyle = buildCellStyle(wb, fontBoldBlack, null, VerticalAlignment.CENTER,
+                    null, null, false, false, false, false, null);
+            CellStyle openingTextStyle = buildCellStyle(wb, fontNormal, null, VerticalAlignment.CENTER,
+                    null, null, false, false, false, false, null);
+            CellStyle openingIntStyle = buildCellStyle(wb, fontNormal, null, VerticalAlignment.CENTER,
+                    null, fmtInt, false, false, false, false, null);
+            CellStyle openingMoneyStyle = buildCellStyle(wb, fontNormal, null, VerticalAlignment.CENTER,
+                    null, fmtMoney, false, false, false, false, null);
+
+            MonthlyLedgerDailyVo.OpeningCheckVo openingCheck = dailyVo.getOpeningCheck();
+            Row opRow0 = s2.getRow(0);
+            Cell opTitle = opRow0.createCell(18);
+            opTitle.setCellValue("期初核对");
+            opTitle.setCellStyle(openingTitleStyle);
+
+            Row opRow1 = s2.getRow(1);
+            if (opRow1 == null) {
+                opRow1 = s2.createRow(1);
+            }
+            Cell opTicketLabel = opRow1.createCell(18);
+            opTicketLabel.setCellValue("期初票");
+            opTicketLabel.setCellStyle(openingTextStyle);
+            Cell opTicketVal = opRow1.createCell(19);
+            opTicketVal.setCellValue(openingCheck == null || openingCheck.getOpeningTicket() == null ? 0 : openingCheck.getOpeningTicket());
+            opTicketVal.setCellStyle(openingIntStyle);
+
+            Row opRow2 = s2.getRow(2);
+            if (opRow2 == null) {
+                opRow2 = s2.createRow(2);
+            }
+            Cell opMoneyLabel = opRow2.createCell(18);
+            opMoneyLabel.setCellValue("期初钱");
+            opMoneyLabel.setCellStyle(openingTextStyle);
+            Cell opMoneyVal = opRow2.createCell(19);
+            opMoneyVal.setCellValue(openingCheck == null || openingCheck.getOpeningMoney() == null ? 0D : openingCheck.getOpeningMoney().doubleValue());
+            opMoneyVal.setCellStyle(openingMoneyStyle);
+
+            Row opRow3 = s2.getRow(3);
+            if (opRow3 == null) {
+                opRow3 = s2.createRow(3);
+            }
+            Cell opSourceLabel = opRow3.createCell(18);
+            opSourceLabel.setCellValue("来源");
+            opSourceLabel.setCellStyle(openingTextStyle);
+            Cell opSourceVal = opRow3.createCell(19);
+            opSourceVal.setCellValue("汇总-初始值行");
+            opSourceVal.setCellStyle(openingTextStyle);
+
+            Row opRow4 = s2.getRow(4);
+            if (opRow4 == null) {
+                opRow4 = s2.createRow(4);
+            }
+            Cell opTip = opRow4.createCell(18);
+            opTip.setCellValue("不符请改汇总的初始值行");
+            opTip.setCellStyle(openingTextStyle);
+
             s2.createFreezePane(0, 1);
 
             wb.write(outputStream);
             outputStream.flush();
+        }
+    }
+
+    private boolean ledgerRowHasValue(SlMonthlyLedger item) {
+        if (item == null) {
+            return false;
+        }
+        return !isZero(item.getCashWechatTotal())
+                || !isZero(item.getCashAmount())
+                || !isZero(item.getWechatAmount())
+                || (item.getTicketCount() != null && item.getTicketCount() != 0)
+                || !isZero(item.getTicketAmount())
+                || !isZero(item.getOutWeight())
+                || !isZero(item.getInWeight())
+                || !isZero(item.getSoldWeight())
+                || !isZero(item.getStockChange())
+                || !isZero(item.getDamagedSoldWeight())
+                || !isZero(item.getNoCommissionWeight())
+                || (item.getPurchaseBoxes() != null && item.getPurchaseBoxes() != 0);
+    }
+
+    private void writeSnapshotRow(Sheet sheet, int rowIndex, CellStyle[] styles, MonthlyLedgerDailyVo.DailyRowVo dr) {
+        Row row = sheet.createRow(rowIndex);
+        row.setHeightInPoints(13.9f);
+        if (dr == null || !dr.isHasData()) {
+            for (int c = 0; c < styles.length; c++) {
+                row.createCell(c).setCellStyle(styles[c]);
+            }
+            return;
+        }
+        Cell dateCell = row.createCell(0);
+        LocalDate bizDate = parseBizDate(dr.getBizDate());
+        if (bizDate != null) {
+            dateCell.setCellValue(bizDate);
+        }
+        dateCell.setCellStyle(styles[0]);
+        writeIntCell(row, 1, dr.getTicketBalance(), styles[1]);
+        writeNumCell(row, 2, dr.getTicketAmountBalance(), styles[2]);
+        writeNumCell(row, 3, dr.getMoneyBalance(), styles[3]);
+        writeIntCell(row, 4, dr.getIssueTicket(), styles[4]);
+        writeIntCell(row, 5, dr.getClearTicket(), styles[5]);
+        writeNumCell(row, 6, dr.getBusinessReceive(), styles[6]);
+        writeNumCell(row, 7, dr.getExtraReceive(), styles[7]);
+        writeNumCell(row, 8, dr.getDailyReceive(), styles[8]);
+        writeNumCell(row, 9, dr.getSoldWeight(), styles[9]);
+    }
+
+    private LocalDate parseBizDate(String text) {
+        if (StringUtils.isBlank(text)) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text.trim(), DATE_FMT);
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -1072,6 +1340,17 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
         }
     }
 
+    private int entryTypeSortRank(String type) {
+        if (TYPE_SALE.equals(type)) return 1;
+        if (TYPE_EXTRA_INCOME.equals(type)) return 2;
+        if (TYPE_TICKET_CLEAR.equals(type)) return 3;
+        if (TYPE_STOCK_ADJUST.equals(type)) return 4;
+        if (TYPE_CASH_OUT.equals(type)) return 5;
+        if (TYPE_STOCK_IN.equals(type)) return 6;
+        if (TYPE_TRANSFER.equals(type)) return 7;
+        return 8;
+    }
+
     private String entryTypeLabel(String type) {
         if (TYPE_OPENING.equals(type)) return "期初结转";
         if (TYPE_SALE.equals(type)) return "员工销售";
@@ -1084,66 +1363,94 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
         return type == null ? "" : type;
     }
 
-    private CellStyle createHeaderStyle(Workbook wb) {
-        CellStyle style = wb.createCellStyle();
-        style.setAlignment(HorizontalAlignment.CENTER);
-        style.setVerticalAlignment(VerticalAlignment.CENTER);
-        style.setFillForegroundColor(IndexedColors.PALE_BLUE.getIndex());
-        style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        setAllBorders(style);
+    private XSSFColor createColor(int r, int g, int b) {
+        return new XSSFColor(new java.awt.Color(r, g, b), new DefaultIndexedColorMap());
+    }
+
+    private Font createChineseFont(XSSFWorkbook wb, int size, boolean bold, XSSFColor color) {
         Font font = wb.createFont();
-        font.setBold(true);
-        style.setFont(font);
+        font.setFontName("等线");
+        font.setFontHeightInPoints((short) size);
+        font.setBold(bold);
+        if (color != null) {
+            ((XSSFFont) font).setColor(color);
+        }
+        return font;
+    }
+
+    private XSSFCellStyle buildCellStyle(XSSFWorkbook wb, Font font, HorizontalAlignment hAlign,
+                                         VerticalAlignment vAlign, XSSFColor fill, String numberFormat,
+                                         boolean top, boolean bottom, boolean left, boolean right,
+                                         XSSFColor borderColor) {
+        XSSFCellStyle style = wb.createCellStyle();
+        if (font != null) {
+            style.setFont(font);
+        }
+        if (hAlign != null) {
+            style.setAlignment(hAlign);
+        }
+        if (vAlign != null) {
+            style.setVerticalAlignment(vAlign);
+        }
+        if (fill != null) {
+            style.setFillForegroundColor(fill);
+            style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        }
+        if (numberFormat != null) {
+            style.setDataFormat(wb.createDataFormat().getFormat(numberFormat));
+        }
+        if (top) {
+            style.setBorderTop(BorderStyle.THIN);
+            style.setTopBorderColor(borderColor);
+        }
+        if (bottom) {
+            style.setBorderBottom(BorderStyle.THIN);
+            style.setBottomBorderColor(borderColor);
+        }
+        if (left) {
+            style.setBorderLeft(BorderStyle.THIN);
+            style.setLeftBorderColor(borderColor);
+        }
+        if (right) {
+            style.setBorderRight(BorderStyle.THIN);
+            style.setRightBorderColor(borderColor);
+        }
         return style;
     }
 
-    private CellStyle createDataStyle(Workbook wb, HorizontalAlignment align) {
-        CellStyle style = wb.createCellStyle();
-        style.setAlignment(align);
-        style.setVerticalAlignment(VerticalAlignment.CENTER);
-        setAllBorders(style);
-        return style;
-    }
-
-    private CellStyle createNumberStyle(Workbook wb) {
-        CellStyle style = createDataStyle(wb, HorizontalAlignment.RIGHT);
-        style.setDataFormat(wb.createDataFormat().getFormat("0.##"));
-        return style;
-    }
-
-    private CellStyle createTotalStyle(Workbook wb) {
-        CellStyle style = createDataStyle(wb, HorizontalAlignment.RIGHT);
-        style.setFillForegroundColor(IndexedColors.LEMON_CHIFFON.getIndex());
-        style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-        style.setDataFormat(wb.createDataFormat().getFormat("0.##"));
-        Font font = wb.createFont();
-        font.setBold(true);
-        style.setFont(font);
-        return style;
-    }
-
-    private void setAllBorders(CellStyle style) {
-        style.setBorderTop(BorderStyle.THIN);
-        style.setBorderBottom(BorderStyle.THIN);
-        style.setBorderLeft(BorderStyle.THIN);
-        style.setBorderRight(BorderStyle.THIN);
-    }
-
-    private void setTextCell(Row row, int col, String value, CellStyle style) {
+    private void writeTextCell(Row row, int col, String value, CellStyle style) {
         Cell cell = row.createCell(col);
-        cell.setCellValue(value == null ? "" : value);
         cell.setCellStyle(style);
+        if (StringUtils.isNotBlank(value)) {
+            cell.setCellValue(value);
+        }
     }
 
-    private void setNumCell(Row row, int col, BigDecimal value, CellStyle style) {
+    private void writeNumCell(Row row, int col, BigDecimal value, CellStyle style) {
         Cell cell = row.createCell(col);
+        cell.setCellStyle(style);
         cell.setCellValue(value == null ? 0D : value.doubleValue());
-        cell.setCellStyle(style);
     }
 
-    private void setIntCell(Row row, int col, Integer value, CellStyle style) {
+    private void writeIntCell(Row row, int col, Integer value, CellStyle style) {
         Cell cell = row.createCell(col);
-        cell.setCellValue(value == null ? 0 : value);
         cell.setCellStyle(style);
+        cell.setCellValue(value == null ? 0 : value);
+    }
+
+    private void writeNumIfNotZero(Row row, int col, BigDecimal value, CellStyle style) {
+        Cell cell = row.createCell(col);
+        cell.setCellStyle(style);
+        if (!isZero(value)) {
+            cell.setCellValue(value.doubleValue());
+        }
+    }
+
+    private void writeIntIfNotZero(Row row, int col, Integer value, CellStyle style) {
+        Cell cell = row.createCell(col);
+        cell.setCellStyle(style);
+        if (value != null && value != 0) {
+            cell.setCellValue(value);
+        }
     }
 }

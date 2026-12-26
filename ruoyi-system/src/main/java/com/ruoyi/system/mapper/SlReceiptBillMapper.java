@@ -1,5 +1,6 @@
 package com.ruoyi.system.mapper;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 
@@ -73,6 +74,8 @@ public interface SlReceiptBillMapper
     List<SlReceiptBill> selectBatchByIds(@Param("ids") List<Long> ids);
 
     void updateStatus(@Param("idsSets") Set<Long> idsSets,@Param("statusCode") int statusCode);
+
+    void updateSettledStatus(@Param("idsSets") Set<Long> idsSets, @Param("statusCode") int statusCode, @Param("paidTime") LocalDate paidTime);
 
     void updateBatch(@Param("list") List<SlReceiptBill> slReceiptBills);
 

@@ -4,9 +4,22 @@
       <div>
         <p class="eyebrow">统计中心</p>
         <h1>本月经营总览</h1>
-        <p class="page-tip">默认展示本月数据，可切到按天、按月、按商家查看。</p>
+        <p class="page-tip">经营分析数据取自月度经营账本（默认展示本月），可切到按天、按月、按商家查看。</p>
       </div>
       <div class="head-actions">
+        <el-select
+          v-model="ledgerBook"
+          size="small"
+          style="width: 110px"
+          @change="reloadDashboard"
+        >
+          <el-option
+            v-for="book in ledgerBooks"
+            :key="book"
+            :label="book"
+            :value="book"
+          />
+        </el-select>
         <el-date-picker
           v-model="dateRange"
           type="daterange"
@@ -479,7 +492,7 @@ import {
   totalCustomerStatistics,
 } from "@/api/system/customer";
 import { listRegion } from "@/api/system/region";
-import { listSummary } from "@/api/system/summary";
+import { listLedger } from "@/api/system/ledger";
 
 export default {
   name: "StatisticsCenter",
@@ -489,6 +502,8 @@ export default {
       merchantLoading: false,
       monthlyLoading: false,
       activeTab: "overview",
+      ledgerBook: "宜宾",
+      ledgerBooks: ["宜宾", "泸州"],
       dateRange: [],
       summaryRows: [],
       billRows: [],
@@ -534,12 +549,12 @@ export default {
   computed: {
     overviewCards() {
       return [
-        this.makeCard("totalIncome", "收入", this.currentMetrics.totalIncome, "现金 + 微信 + 票据", "card-income"),
-        this.makeCard("usableIncome", "已收", this.currentMetrics.usableIncome, "现金 + 微信", "card-paid"),
-        this.makeCard("ticketCount", "票据", this.currentMetrics.ticketCount, "票据张数", "card-ticket"),
-        this.makeCard("unreceivedMoney", "票据金额", this.currentMetrics.unreceivedMoney, "员工汇总票据金额", "card-unpaid"),
-        this.makeCard("soldWeight", "卖出斤两", this.currentMetrics.soldWeight, "累计卖出", "card-weight"),
-        this.makeCard("lossWeight", "损耗斤两", this.currentMetrics.lossWeight, "误差相加", "card-loss"),
+        this.makeCard("totalIncome", "收入", this.currentMetrics.totalIncome, "现金 + 微信 + 开票", "card-income"),
+        this.makeCard("usableIncome", "已收", this.currentMetrics.usableIncome, "现金 + 微信（不含消票）", "card-paid"),
+        this.makeCard("ticketCount", "票据", this.currentMetrics.ticketCount, "月度账本开票张数", "card-ticket"),
+        this.makeCard("unreceivedMoney", "票据金额", this.currentMetrics.unreceivedMoney, "月度账本开票金额", "card-unpaid"),
+        this.makeCard("soldWeight", "卖出斤两", this.currentMetrics.soldWeight, "月度账本累计卖出", "card-weight"),
+        this.makeCard("lossWeight", "损耗斤两", this.currentMetrics.lossWeight, "月度账本误差合计", "card-loss"),
       ];
     },
     trendCards() {
@@ -827,6 +842,18 @@ export default {
     getShiftedRange(startText, endText) {
       const start = this.parseDateText(startText);
       const end = this.parseDateText(endText);
+      // 若选择的是完整自然月（1号至月末），上期精确取上一个自然月
+      const monthLastDay = new Date(end.getFullYear(), end.getMonth() + 1, 0).getDate();
+      if (
+        start.getDate() === 1 &&
+        start.getFullYear() === end.getFullYear() &&
+        start.getMonth() === end.getMonth() &&
+        end.getDate() === monthLastDay
+      ) {
+        const prevStart = new Date(start.getFullYear(), start.getMonth() - 1, 1);
+        const prevEnd = new Date(start.getFullYear(), start.getMonth(), 0);
+        return [this.formatDate(prevStart), this.formatDate(prevEnd)];
+      }
       const span = Math.max(1, Math.round((end - start) / 86400000) + 1);
       const prevEnd = new Date(start);
       prevEnd.setDate(prevEnd.getDate() - 1);
@@ -888,13 +915,18 @@ export default {
       }
     },
     async fetchSummaryRows(startText, endText) {
-      const response = await listSummary({
-        pageNum: 1,
-        pageSize: 99999,
-        startTime: startText,
-        endTime: this.getNextDay(endText),
+      const response = await listLedger({
+        ledgerBook: this.ledgerBook || "宜宾",
+        allMonths: true,
+        startDate: startText,
+        endDate: endText,
       });
-      return response || { rows: [], total: 0 };
+      const data = (response && response.data) || {};
+      if (Array.isArray(data.books) && data.books.length > 0) {
+        this.ledgerBooks = data.books;
+      }
+      const rows = Array.isArray(data.rows) ? data.rows : [];
+      return { rows, total: rows.length };
     },
     async fetchBillRows(startText, endText) {
       const response = await listBill({
@@ -912,13 +944,31 @@ export default {
       });
       return response || { rows: [], total: 0 };
     },
+    isLedgerOperatingRow(row) {
+      if (!row) return false;
+      const type = String(row.entryType || "").toUpperCase();
+      return type === "SALE" || type === "EXTRA_INCOME";
+    },
+    extractLedgerCashWechat(row) {
+      const cashWechat = this.toNumber(row.cashWechatTotal);
+      if (Math.abs(cashWechat) > 0.0001) {
+        return cashWechat;
+      }
+      return this.toNumber(row.cashAmount) + this.toNumber(row.wechatAmount);
+    },
     buildMetrics(summaryRows, billRows) {
       const metrics = this.emptyMetrics();
       (summaryRows || []).forEach((row) => {
-        metrics.totalIncome += this.toNumber(row.cashAmount) + this.toNumber(row.wechatAmount) + this.toNumber(row.ticketAmount);
-        metrics.usableIncome += this.toNumber(row.cashAmount) + this.toNumber(row.wechatAmount);
-        metrics.unreceivedMoney += this.toNumber(row.ticketAmount);
-        metrics.ticketCount += this.toNumber(row.ticketCount);
+        if (!this.isLedgerOperatingRow(row)) {
+          return;
+        }
+        const cashWechat = this.extractLedgerCashWechat(row);
+        const ticketAmount = Math.max(0, this.toNumber(row.ticketAmount));
+        const ticketCount = Math.max(0, this.toNumber(row.ticketCount));
+        metrics.totalIncome += cashWechat + ticketAmount;
+        metrics.usableIncome += cashWechat;
+        metrics.unreceivedMoney += ticketAmount;
+        metrics.ticketCount += ticketCount;
         metrics.soldWeight += this.toNumber(row.soldWeight);
         metrics.lossWeight += this.toNumber(row.weightError);
       });
@@ -946,7 +996,7 @@ export default {
     buildGroupedRows(summaryRows, billRows, mode) {
       const map = new Map();
       const pickKey = (row) => {
-        const source = row.day || row.date || row.outTicketTime;
+        const source = row.bizDate || row.day || row.date || row.outTicketTime;
         if (!source) {
           return "";
         }
@@ -977,13 +1027,19 @@ export default {
         return map.get(key);
       };
       (summaryRows || []).forEach((row) => {
+        if (!this.isLedgerOperatingRow(row)) {
+          return;
+        }
         const key = pickKey(row);
         if (!key) return;
         const target = ensureRow(key);
-        target.totalIncome += this.toNumber(row.cashAmount) + this.toNumber(row.wechatAmount) + this.toNumber(row.ticketAmount);
-        target.usableIncome += this.toNumber(row.cashAmount) + this.toNumber(row.wechatAmount);
-        target.unreceivedMoney += this.toNumber(row.ticketAmount);
-        target.ticketCount += this.toNumber(row.ticketCount);
+        const cashWechat = this.extractLedgerCashWechat(row);
+        const ticketAmount = Math.max(0, this.toNumber(row.ticketAmount));
+        const ticketCount = Math.max(0, this.toNumber(row.ticketCount));
+        target.totalIncome += cashWechat + ticketAmount;
+        target.usableIncome += cashWechat;
+        target.unreceivedMoney += ticketAmount;
+        target.ticketCount += ticketCount;
         target.soldWeight += this.toNumber(row.soldWeight);
         target.lossWeight += this.toNumber(row.weightError);
       });

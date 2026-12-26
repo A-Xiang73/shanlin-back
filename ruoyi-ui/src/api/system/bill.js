@@ -100,3 +100,21 @@ export function ticketReminders() {
     method: 'get'
   })
 }
+
+// 查询商家月度票据总览
+export function getMerchantMonthlyOverview(params) {
+  return request({
+    url: '/system/bill/merchantMonthlyOverview',
+    method: 'get',
+    params: params
+  })
+}
+
+// 快捷确认已打款
+export function quickPayBill(data) {
+  return request({
+    url: '/system/bill/quickPay',
+    method: 'post',
+    data: data
+  })
+}

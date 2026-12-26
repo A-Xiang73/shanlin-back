@@ -224,6 +224,14 @@
             />
           </el-form-item>
           <el-form-item>
+            <el-checkbox
+              v-model="filterParams.searchAllMonths"
+              @change="loadDetailList"
+            >
+              关键词查全部月份
+            </el-checkbox>
+          </el-form-item>
+          <el-form-item>
             <el-button
               type="primary"
               icon="el-icon-search"
@@ -236,6 +244,15 @@
             >
           </el-form-item>
         </el-form>
+
+        <el-alert
+          v-if="isCrossMonthSearching"
+          :title="`当前为跨月搜索结果：已在「${ledgerBook}」全部月份中检索「${filterParams.keyword.trim()}」，共命中 ${ledgerRows.length} 条记录（清空关键词或取消勾选可回到 ${ledgerMonth}）`"
+          type="info"
+          show-icon
+          :closable="false"
+          style="margin-bottom: 10px"
+        />
 
         <!-- 小白防呆快捷录入按钮栏 -->
         <div class="quick-bar">
@@ -1286,6 +1303,7 @@ export default {
         entryTypes: [],
         dateRange: [],
         keyword: "",
+        searchAllMonths: true,
       },
 
       // 明细数据
@@ -1336,6 +1354,13 @@ export default {
     editingRowCount() {
       return this.ledgerRows.filter((row) => row._editing).length;
     },
+    isCrossMonthSearching() {
+      return Boolean(
+        this.filterParams.searchAllMonths &&
+          this.filterParams.keyword &&
+          this.filterParams.keyword.trim()
+      );
+    },
     displayedLedgerRows() {
       const newRows = this.ledgerRows.filter((row) => row._isNew);
       const savedRows = this.ledgerRows.filter((row) => !row._isNew);
@@ -1345,6 +1370,16 @@ export default {
         if (sa.length !== sb.length) return sa.length - sb.length;
         return sa.localeCompare(sb);
       };
+      const typeRankMap = {
+        SALE: 1,
+        EXTRA_INCOME: 2,
+        TICKET_CLEAR: 3,
+        STOCK_ADJUST: 4,
+        CASH_OUT: 5,
+        STOCK_IN: 6,
+        TRANSFER: 7,
+      };
+      const getTypeRank = (type) => typeRankMap[type] || 8;
       if (this.dateSortOrder === "asc") {
         savedRows.sort((a, b) => {
           const oa = a.entryType === "OPENING" ? 0 : 1;
@@ -1353,6 +1388,9 @@ export default {
           const da = String(a.bizDate || "");
           const db = String(b.bizDate || "");
           if (da !== db) return da.localeCompare(db);
+          const ta = getTypeRank(a.entryType);
+          const tb = getTypeRank(b.entryType);
+          if (ta !== tb) return ta - tb;
           const sortA = Number(a.sortOrder || 0);
           const sortB = Number(b.sortOrder || 0);
           if (sortA !== sortB) return sortA - sortB;
@@ -1366,7 +1404,13 @@ export default {
           const da = String(a.bizDate || "");
           const db = String(b.bizDate || "");
           if (da !== db) return db.localeCompare(da);
-          return cmpId(b.id, a.id);
+          const ta = getTypeRank(a.entryType);
+          const tb = getTypeRank(b.entryType);
+          if (ta !== tb) return ta - tb;
+          const sortA = Number(a.sortOrder || 0);
+          const sortB = Number(b.sortOrder || 0);
+          if (sortA !== sortB) return sortA - sortB;
+          return cmpId(a.id, b.id);
         });
       }
       return [...newRows, ...savedRows];
@@ -1397,6 +1441,9 @@ export default {
   },
   created() {
     this.reloadAll();
+    this.loadAssistOptions();
+  },
+  activated() {
     this.loadAssistOptions();
   },
   methods: {
@@ -1430,9 +1477,18 @@ export default {
           });
       }
 
+      const trimmedKeyword =
+        this.filterParams.keyword && this.filterParams.keyword.trim()
+          ? this.filterParams.keyword.trim()
+          : "";
+      const allMonths = Boolean(
+        this.filterParams.searchAllMonths && trimmedKeyword
+      );
+
       const params = {
         ledgerBook: this.ledgerBook,
         ledgerMonth: this.ledgerMonth,
+        allMonths,
       };
       if (this.filterParams.dateRange && this.filterParams.dateRange.length === 2) {
         params.startDate = this.filterParams.dateRange[0];
@@ -1441,8 +1497,8 @@ export default {
       if (this.filterParams.entryTypes && this.filterParams.entryTypes.length > 0) {
         params.entryTypes = this.filterParams.entryTypes.join(",");
       }
-      if (this.filterParams.keyword && this.filterParams.keyword.trim()) {
-        params.keyword = this.filterParams.keyword.trim();
+      if (trimmedKeyword) {
+        params.keyword = trimmedKeyword;
       }
 
       this.loading = true;
@@ -1507,6 +1563,7 @@ export default {
         entryTypes: [],
         dateRange: [],
         keyword: "",
+        searchAllMonths: true,
       };
       if (reload) {
         this.loadDetailList();
@@ -1528,6 +1585,7 @@ export default {
       if (row._isNew) return "row-inline-new";
       if (row._editing) return "row-inline-editing";
       if (row.entryType === "OPENING") return "row-opening";
+      if (row.entryType === "TICKET_CLEAR") return "row-ticket-clear";
       return "";
     },
     getDefaultNewDate() {
@@ -1694,9 +1752,13 @@ export default {
     },
     buildRowPayload(row) {
       const d = row._editData;
+      const rowMonth =
+        d.bizDate && String(d.bizDate).length >= 7
+          ? String(d.bizDate).slice(0, 7)
+          : row.ledgerMonth || this.ledgerMonth;
       const payload = {
         ledgerBook: this.ledgerBook,
-        ledgerMonth: this.ledgerMonth,
+        ledgerMonth: rowMonth,
         bizDate: d.bizDate,
         entryType: d.entryType,
         subjectName: String(d.subjectName || "").trim(),
@@ -2301,6 +2363,21 @@ export default {
 .excel-table ::v-deep .row-opening td {
   background-color: #fdf6ec !important;
   font-weight: 600;
+}
+
+.excel-table ::v-deep .row-ticket-clear td,
+.excel-table ::v-deep .row-ticket-clear td .cell,
+.excel-table ::v-deep .row-ticket-clear td .subject-text,
+.excel-table ::v-deep .row-ticket-clear td .num-pos,
+.excel-table ::v-deep .row-ticket-clear td .num-neg,
+.excel-table ::v-deep .row-ticket-clear td .num-warn {
+  color: #e03131 !important;
+}
+
+.excel-table ::v-deep .row-ticket-clear td .el-tag {
+  color: #e03131 !important;
+  border-color: #ffa8a8 !important;
+  background-color: #fff5f5 !important;
 }
 
 .subject-text {

@@ -1,5 +1,23 @@
 <template>
   <div class="app-container">
+    <el-tabs
+      v-model="activeMainTab"
+      class="bill-main-tabs"
+      @tab-click="handleMainTabClick"
+    >
+      <el-tab-pane label="明细台账" name="detail" />
+      <el-tab-pane label="商家月度总览" name="monthly" />
+    </el-tabs>
+
+    <merchant-monthly-overview
+      v-if="activeMainTab === 'monthly'"
+      ref="monthlyOverview"
+      :area-options="areaOptions"
+      :area-props="areaProps"
+      @changed="handleMonthlyChanged"
+    />
+
+    <div v-show="activeMainTab === 'detail'">
     <el-form
       :model="queryParams"
       ref="queryForm"
@@ -43,12 +61,10 @@
           placeholder="请输入客户名称"
           clearable
           filterable
-          remote
-          :remote-method="searchCustomers"
-          :loading="customerLoading"
           size="small"
           allow-create
           default-first-option
+          @visible-change="handleCustomerDropdownVisible"
         >
           <el-option
             v-for="customer in customerList"
@@ -340,6 +356,7 @@
             clearable
             size="mini"
             style="width: 100%"
+            @visible-change="handleCustomerDropdownVisible"
             @change="handleInlineCustomerChange(scope.row, $event)"
           >
             <el-option
@@ -639,6 +656,8 @@
       @pagination="getList"
     />
 
+    </div>
+
     <!-- 添加或修改收据单对话框 -->
     <el-dialog :title="title" :visible.sync="open" width="500px" append-to-body>
       <el-form ref="form" :model="form" :rules="rules" label-width="80px">
@@ -658,10 +677,7 @@
             v-model="form.invoiceUserId"
             placeholder="请选择开票人"
             filterable
-            remote
-            reserve-keyword
-            :remote-method="searchUsers"
-            :loading="userLoading"
+            @visible-change="handleUserDropdownVisible"
           >
             <el-option
               v-for="user in userList"
@@ -678,10 +694,7 @@
             v-model="form.customerId"
             placeholder="请选择客户"
             filterable
-            remote
-            reserve-keyword
-            :remote-method="searchCustomers"
-            :loading="customerLoading"
+            @visible-change="handleCustomerDropdownVisible"
           >
             <el-option
               v-for="customer in customerList"
@@ -829,6 +842,7 @@
               placeholder="客户"
               size="small"
               style="width: 100%"
+              @visible-change="handleCustomerDropdownVisible"
             >
               <el-option
                 v-for="customer in customerList"
@@ -1255,11 +1269,16 @@ import { listUser } from "@/api/system/user";
 import { listCustomer } from "@/api/system/customer";
 import { listRegion } from "@/api/system/region"; // 假设有一个地区API
 import { upload } from "@/api/system/file";
+import MerchantMonthlyOverview from "./MerchantMonthlyOverview.vue";
 
 export default {
   name: "Bill",
+  components: {
+    MerchantMonthlyOverview,
+  },
   data() {
     return {
+      activeMainTab: "detail",
       // 交票记录相关
       deliveryUserList: [], // 交票人列表
       deliveryUserLoading: false, // 交票人加载状态
@@ -1320,6 +1339,7 @@ export default {
         endTime: null, // 结束时间
         invoiceUserId: null,
         customerId: null,
+        customerName: null,
         regionCode: null, // 新增地区查询参数
         receiptType: null,
         statusSet: [],
@@ -1415,6 +1435,8 @@ export default {
     this.openDeliveryDetailFromRoute();
   },
   activated() {
+    this.loadCustomerList();
+    this.loadUserList();
     this.openDeliveryDetailFromRoute();
   },
   watch: {
@@ -1426,18 +1448,60 @@ export default {
     },
   },
   methods: {
+    handleMainTabClick(tab) {
+      if (tab && tab.name === "monthly") {
+        this.$nextTick(() => {
+          if (this.$refs.monthlyOverview) {
+            this.$refs.monthlyOverview.loadOverview();
+          }
+        });
+      } else if (tab && tab.name === "detail") {
+        this.getList();
+      }
+    },
+    handleMonthlyChanged() {
+      this.getList();
+    },
     /** 加载用户列表 */
     loadUserList() {
-      listUser({ pageNum: 1, pageSize: 9999 }).then((response) => {
-        this.userList = response.rows;
-      });
+      if (this.userLoading) {
+        return Promise.resolve();
+      }
+      this.userLoading = true;
+      return listUser({ pageNum: 1, pageSize: 9999 })
+        .then((response) => {
+          this.userList = response.rows || [];
+        })
+        .finally(() => {
+          this.userLoading = false;
+        });
     },
 
-    /** 加载客户列表 */
+    /** 加载客户列表（始终拉取全量，避免被局部搜索覆盖污染） */
     loadCustomerList() {
-      listCustomer({ pageNum: 1, pageSize: 9999 }).then((response) => {
-        this.customerList = response.rows;
-      });
+      if (this.customerLoading) {
+        return Promise.resolve();
+      }
+      this.customerLoading = true;
+      return listCustomer({ pageNum: 1, pageSize: 9999 })
+        .then((response) => {
+          this.customerList = response.rows || [];
+        })
+        .finally(() => {
+          this.customerLoading = false;
+        });
+    },
+    /** 展开客户下拉框时自动同步最新商家列表 */
+    handleCustomerDropdownVisible(visible) {
+      if (visible) {
+        this.loadCustomerList();
+      }
+    },
+    /** 展开开票人下拉框时自动同步最新用户列表 */
+    handleUserDropdownVisible(visible) {
+      if (visible) {
+        this.loadUserList();
+      }
     },
     /** 加载地区选项 */
     loadAreaOptions() {
@@ -1591,16 +1655,11 @@ export default {
         this.queryParams.endTime = null;
       }
 
-      // 处理地区选择
-      if (
-        this.queryParams.regionCode &&
-        this.queryParams.regionCode.length > 0
-      ) {
-        this.queryParams.regionCode =
-          this.queryParams.regionCode[this.queryParams.regionCode.length - 1];
-      } else {
-        this.queryParams.regionCode = null;
-      }
+      // 处理地区选择（兼容数组路径与字符串编码，避免二次搜索截断为单个字符）
+      const normalizedRegionCode = this.normalizeRegionCode(
+        this.queryParams.regionCode
+      );
+      this.queryParams.regionCode = normalizedRegionCode || null;
 
       // 处理客户名称
       if (this.queryParams.customerName) {
@@ -1653,6 +1712,8 @@ export default {
       this.dateRange = [];
       this.resetForm("queryForm");
       this.queryParams.regionCode = null;
+      this.queryParams.customerId = null;
+      this.queryParams.customerName = null;
       this.queryParams.statusSet = []; // 重置 statusSet
       this.handleQuery();
     },
@@ -3052,5 +3113,12 @@ export default {
   width: 72px;
   height: 72px;
   line-height: 72px;
+}
+.bill-main-tabs {
+  margin-bottom: 8px;
+}
+
+.bill-main-tabs ::v-deep .el-tabs__header {
+  margin-bottom: 10px;
 }
 </style>

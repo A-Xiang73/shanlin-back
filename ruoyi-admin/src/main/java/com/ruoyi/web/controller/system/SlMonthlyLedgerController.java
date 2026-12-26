@@ -50,8 +50,9 @@ public class SlMonthlyLedgerController extends BaseController {
             @RequestParam(value = "startDate", required = false) @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
             @RequestParam(value = "endDate", required = false) @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate endDate,
             @RequestParam(value = "entryTypes", required = false) List<String> entryTypes,
-            @RequestParam(value = "keyword", required = false) String keyword) {
-        return success(monthlyLedgerService.queryLedgerList(ledgerBook, ledgerMonth, startDate, endDate, entryTypes, keyword));
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "allMonths", required = false, defaultValue = "false") boolean allMonths) {
+        return success(monthlyLedgerService.queryLedgerList(ledgerBook, ledgerMonth, startDate, endDate, entryTypes, keyword, allMonths));
     }
 
     /**

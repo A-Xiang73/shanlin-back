@@ -1,5 +1,8 @@
 package com.ruoyi.web.controller.system;
 
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import javax.servlet.http.HttpServletResponse;
 
@@ -9,6 +12,7 @@ import com.ruoyi.system.domain.query.req.BillRecordQuery;
 import com.ruoyi.system.domain.query.req.BillSettledReq;
 import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
+import com.ruoyi.system.domain.vo.MerchantMonthlyTicketOverviewVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
 import com.ruoyi.system.domain.vo.TicketReminderDashboardVo;
@@ -165,5 +169,52 @@ public class SlReceiptBillController extends BaseController {
     public AjaxResult reminders() {
         TicketReminderDashboardVo vo = slReceiptBillService.ticketReminders();
         return success(vo);
+    }
+
+    /**
+     * 商家月度票据总览（商家 × 月份横向矩阵看板）
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:list')")
+    @GetMapping("/merchantMonthlyOverview")
+    public AjaxResult merchantMonthlyOverview(
+            @RequestParam(value = "customerName", required = false) String customerName,
+            @RequestParam(value = "regionCode", required = false) String regionCode,
+            @RequestParam(value = "monthRange", required = false, defaultValue = "all") String monthRange,
+            @RequestParam(value = "statusFilter", required = false, defaultValue = "all") String statusFilter,
+            @RequestParam(value = "onlyUnsettled", required = false, defaultValue = "false") boolean onlyUnsettled) {
+        MerchantMonthlyTicketOverviewVo vo = slReceiptBillService.merchantMonthlyOverview(
+                customerName, regionCode, monthRange, statusFilter, onlyUnsettled);
+        return success(vo);
+    }
+
+    /**
+     * 快捷确认已打款（支持在商家月度总览抽屉内直接标记打款并记录打款日期）
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:batchSettle')")
+    @Log(title = "票据快捷打款结算", businessType = BusinessType.UPDATE)
+    @PostMapping("/quickPay")
+    public AjaxResult quickPay(@RequestBody IdsReq req) {
+        return slReceiptBillService.quickPay(req);
+    }
+
+    /**
+     * 导出商家月度票据总览 Excel
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:export')")
+    @Log(title = "商家月度票据总览", businessType = BusinessType.EXPORT)
+    @PostMapping("/merchantMonthlyOverview/export")
+    public void exportMerchantMonthlyOverview(
+            HttpServletResponse response,
+            @RequestParam(value = "customerName", required = false) String customerName,
+            @RequestParam(value = "regionCode", required = false) String regionCode,
+            @RequestParam(value = "monthRange", required = false, defaultValue = "all") String monthRange,
+            @RequestParam(value = "statusFilter", required = false, defaultValue = "all") String statusFilter,
+            @RequestParam(value = "onlyUnsettled", required = false, defaultValue = "false") boolean onlyUnsettled) throws IOException {
+        String filename = "商家月度票据总览.xlsx";
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setCharacterEncoding("utf-8");
+        response.setHeader("Content-Disposition", "attachment;filename=" + URLEncoder.encode(filename, StandardCharsets.UTF_8.name()));
+        slReceiptBillService.exportMerchantMonthlyOverview(
+                customerName, regionCode, monthRange, statusFilter, onlyUnsettled, response.getOutputStream());
     }
 }

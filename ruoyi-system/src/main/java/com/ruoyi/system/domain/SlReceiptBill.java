@@ -51,6 +51,9 @@ public class SlReceiptBill extends BaseEntity
     @Excel(name = "金额",sort = 6)
     private BigDecimal amount;
 
+    /** 实际收款金额 */
+    private BigDecimal paidAmount;
+
     /** 0收单1退单 */
     private Integer receiptType;
 
@@ -72,6 +75,12 @@ public class SlReceiptBill extends BaseEntity
     @JsonFormat(pattern = "yyyy-MM-dd")
     @Excel(name = "交票時間",sort = 1, width = 30, dateFormat = "yyyy-MM-dd")
     private LocalDate outTicketTime;
+
+    /**
+     * 打款/结算时间
+     */
+    @JsonFormat(pattern = "yyyy-MM-dd")
+    private LocalDate paidTime;
 
     public SlReceiptBill() {
     }
@@ -195,6 +204,22 @@ public class SlReceiptBill extends BaseEntity
 
     public void setOutTicketTime(LocalDate outTicketTime) {
         this.outTicketTime = outTicketTime;
+    }
+
+    public BigDecimal getPaidAmount() {
+        return paidAmount;
+    }
+
+    public void setPaidAmount(BigDecimal paidAmount) {
+        this.paidAmount = paidAmount;
+    }
+
+    public LocalDate getPaidTime() {
+        return paidTime;
+    }
+
+    public void setPaidTime(LocalDate paidTime) {
+        this.paidTime = paidTime;
     }
 
     public String getRegionCode() {
