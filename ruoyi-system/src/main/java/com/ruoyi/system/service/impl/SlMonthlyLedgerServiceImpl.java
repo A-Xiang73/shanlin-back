@@ -994,6 +994,8 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
 
         int runTicket = openTicket;
         BigDecimal runTicketAmount = openTicketAmount;
+        BigDecimal runCash = openCash;
+        BigDecimal runWechat = openWechat;
         BigDecimal runMoney = openMoney;
         BigDecimal runStock = openStock;
 
@@ -1057,6 +1059,8 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
 
                 runTicket += tc;
                 runTicketAmount = runTicketAmount.add(ta);
+                runCash = runCash.add(safeDec(item.getCashAmount()));
+                runWechat = runWechat.add(safeDec(item.getWechatAmount()));
                 runMoney = runMoney.add(cw);
                 runStock = runStock.add(sc);
             }
@@ -1075,6 +1079,8 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
             dr.setDailyReceive(dailyReceive.setScale(2, RoundingMode.HALF_UP));
             dr.setCashTransfer(cashTransfer.setScale(2, RoundingMode.HALF_UP));
             dr.setNetCashFlow(netCashFlow.setScale(2, RoundingMode.HALF_UP));
+            dr.setCashBalance(runCash.setScale(2, RoundingMode.HALF_UP));
+            dr.setWechatBalance(runWechat.setScale(2, RoundingMode.HALF_UP));
             dr.setMoneyBalance(runMoney.setScale(2, RoundingMode.HALF_UP));
             dr.setStockBalance(runStock.setScale(2, RoundingMode.HALF_UP));
             dr.setSoldWeight(soldWeight.setScale(2, RoundingMode.HALF_UP));
@@ -1110,6 +1116,8 @@ public class SlMonthlyLedgerServiceImpl implements ISlMonthlyLedgerService {
         monthTotal.setDailyReceive(monthTotal.getDailyReceive().setScale(2, RoundingMode.HALF_UP));
         monthTotal.setCashTransfer(monthTotal.getCashTransfer().setScale(2, RoundingMode.HALF_UP));
         monthTotal.setNetCashFlow(monthTotal.getNetCashFlow().setScale(2, RoundingMode.HALF_UP));
+        monthTotal.setCashBalance(runCash.setScale(2, RoundingMode.HALF_UP));
+        monthTotal.setWechatBalance(runWechat.setScale(2, RoundingMode.HALF_UP));
         monthTotal.setMoneyBalance(runMoney.setScale(2, RoundingMode.HALF_UP));
         monthTotal.setStockBalance(runStock.setScale(2, RoundingMode.HALF_UP));
         monthTotal.setSoldWeight(monthTotal.getSoldWeight().setScale(2, RoundingMode.HALF_UP));

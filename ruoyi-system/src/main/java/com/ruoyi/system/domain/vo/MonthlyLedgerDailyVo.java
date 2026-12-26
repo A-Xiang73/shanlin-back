@@ -192,6 +192,10 @@ public class MonthlyLedgerDailyVo {
         private BigDecimal netCashFlow = BigDecimal.ZERO;
         /** 钱余额 */
         private BigDecimal moneyBalance = BigDecimal.ZERO;
+        /** 现金余额 */
+        private BigDecimal cashBalance = BigDecimal.ZERO;
+        /** 微信余额 */
+        private BigDecimal wechatBalance = BigDecimal.ZERO;
         /** 库存余额 */
         private BigDecimal stockBalance = BigDecimal.ZERO;
         /** 卖出(斤) */
@@ -313,6 +317,22 @@ public class MonthlyLedgerDailyVo {
 
         public void setMoneyBalance(BigDecimal moneyBalance) {
             this.moneyBalance = moneyBalance;
+        }
+
+        public BigDecimal getCashBalance() {
+            return cashBalance;
+        }
+
+        public void setCashBalance(BigDecimal cashBalance) {
+            this.cashBalance = cashBalance;
+        }
+
+        public BigDecimal getWechatBalance() {
+            return wechatBalance;
+        }
+
+        public void setWechatBalance(BigDecimal wechatBalance) {
+            this.wechatBalance = wechatBalance;
         }
 
         public BigDecimal getStockBalance() {

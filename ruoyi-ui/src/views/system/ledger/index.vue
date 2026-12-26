@@ -1036,6 +1036,30 @@
                 }}</span>
               </template>
             </el-table-column>
+            <el-table-column
+              label="现金余额"
+              prop="cashBalance"
+              width="102"
+              align="right"
+            >
+              <template slot-scope="scope">
+                <span :class="Number(scope.row.cashBalance) < 0 ? 'num-neg' : 'cash-bal-num'">{{
+                  scope.row.hasData ? formatNum(scope.row.cashBalance) : ""
+                }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="微信余额"
+              prop="wechatBalance"
+              width="102"
+              align="right"
+            >
+              <template slot-scope="scope">
+                <span :class="Number(scope.row.wechatBalance) < 0 ? 'num-neg' : 'wechat-bal-num'">{{
+                  scope.row.hasData ? formatNum(scope.row.wechatBalance) : ""
+                }}</span>
+              </template>
+            </el-table-column>
           </el-table-column>
 
           <el-table-column label="蛋品销售与库存" align="center">
@@ -2082,6 +2106,8 @@ export default {
         if (prop === "cashTransfer") return this.formatNum(mt.cashTransfer);
         if (prop === "netCashFlow") return this.formatNum(mt.netCashFlow);
         if (prop === "moneyBalance") return this.formatNum(mt.moneyBalance);
+        if (prop === "cashBalance") return this.formatNum(mt.cashBalance);
+        if (prop === "wechatBalance") return this.formatNum(mt.wechatBalance);
         if (prop === "soldWeight") return this.formatNum(mt.soldWeight);
         if (prop === "damagedSoldWeight")
           return this.formatNum(mt.damagedSoldWeight);
@@ -2136,6 +2162,16 @@ export default {
 <style scoped>
 .ledger-page {
   padding-top: 12px;
+}
+
+.cash-bal-num {
+  color: #e6a23c;
+  font-weight: 500;
+}
+
+.wechat-bal-num {
+  color: #07c160;
+  font-weight: 500;
 }
 
 .ledger-header {
