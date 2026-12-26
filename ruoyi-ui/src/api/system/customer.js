@@ -26,6 +26,15 @@ export function addCustomer(data) {
   })
 }
 
+// 批量新增顾客
+export function addBatchCustomer(data) {
+  return request({
+    url: '/system/customer/batch',
+    method: 'post',
+    data: data
+  })
+}
+
 // 修改顾客
 export function updateCustomer(data) {
   return request({

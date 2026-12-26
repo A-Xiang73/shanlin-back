@@ -99,6 +99,17 @@ public class SlCustomerController extends BaseController
     }
 
     /**
+     * 批量新增顾客
+     */
+    @PreAuthorize("@ss.hasPermi('system:customer:add')")
+    @Log(title = "顾客批量录入", businessType = BusinessType.INSERT)
+    @PostMapping("/batch")
+    public AjaxResult batchAdd(@RequestBody List<SlCustomer> slCustomers)
+    {
+        return toAjax(slCustomerService.insertSlCustomers(slCustomers));
+    }
+
+    /**
      * 修改顾客
      */
     @PreAuthorize("@ss.hasPermi('system:customer:edit')")

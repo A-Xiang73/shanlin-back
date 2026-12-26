@@ -32,6 +32,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.system.mapper.SlCustomerMapper;
 import com.ruoyi.system.domain.SlCustomer;
 import com.ruoyi.system.service.ISlCustomerService;
@@ -110,6 +111,27 @@ public class SlCustomerServiceImpl implements ISlCustomerService
         slCustomer.setUpdateTime(DateUtils.getNowDate());
         slCustomer.setCreateTime(DateUtils.getNowDate());
         return slCustomerMapper.insertSlCustomer(slCustomer);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int insertSlCustomers(List<SlCustomer> slCustomers)
+    {
+        if (CollectionUtils.isEmpty(slCustomers)) {
+            return 0;
+        }
+        int rows = 0;
+        for (SlCustomer customer : slCustomers) {
+            if (customer == null || StringUtils.isBlank(customer.getName())) {
+                continue;
+            }
+            customer.setName(customer.getName().trim());
+            if (customer.getStatus() == null) {
+                customer.setStatus(CustomerStatus.ON_SALE.getCode());
+            }
+            rows += insertSlCustomer(customer);
+        }
+        return rows;
     }
 
     /**

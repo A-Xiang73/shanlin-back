@@ -44,6 +44,14 @@ public interface ISlCustomerService
     public int insertSlCustomer(SlCustomer slCustomer);
 
     /**
+     * 批量新增顾客
+     *
+     * @param slCustomers 顾客集合
+     * @return 结果
+     */
+    public int insertSlCustomers(List<SlCustomer> slCustomers);
+
+    /**
      * 修改顾客
      * 
      * @param slCustomer 顾客

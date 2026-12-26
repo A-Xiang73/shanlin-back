@@ -86,6 +86,17 @@
         <el-button
           type="success"
           plain
+          icon="el-icon-document-add"
+          size="mini"
+          @click="handleBatchAdd"
+          v-hasPermi="['system:customer:add']"
+          >批量录入</el-button
+        >
+      </el-col>
+      <el-col :span="1.5">
+        <el-button
+          type="success"
+          plain
           icon="el-icon-edit"
           size="mini"
           :disabled="single"
@@ -273,6 +284,198 @@
         <el-button @click="cancel">取 消</el-button>
       </div>
     </el-dialog>
+
+    <!-- 批量录入商家对话框 -->
+    <el-dialog
+      title="批量录入商家"
+      :visible.sync="batchOpen"
+      width="92%"
+      top="5vh"
+      append-to-body
+      @close="resetBatchForm"
+    >
+      <div class="batch-toolbar">
+        <div class="batch-toolbar-row">
+          <span class="batch-toolbar-label">默认负责人：</span>
+          <el-select
+            v-model="batchDefaults.responsibleUserId"
+            placeholder="选择默认负责人"
+            filterable
+            clearable
+            size="mini"
+            style="width: 140px"
+          >
+            <el-option
+              v-for="user in userList"
+              :key="user.userId"
+              :label="user.nickName"
+              :value="user.userId"
+            />
+          </el-select>
+          <span class="batch-toolbar-label">默认区域：</span>
+          <el-cascader
+            v-model="batchDefaults.regionCode"
+            :options="areaOptions"
+            :props="areaProps"
+            placeholder="选择默认区域"
+            filterable
+            clearable
+            size="mini"
+            style="width: 170px"
+          />
+          <span class="batch-toolbar-label">默认状态：</span>
+          <el-select
+            v-model="batchDefaults.status"
+            size="mini"
+            style="width: 100px"
+          >
+            <el-option label="在卖" value="1" />
+            <el-option label="未上" value="2" />
+            <el-option label="未卖" value="3" />
+          </el-select>
+          <el-button
+            type="primary"
+            plain
+            size="mini"
+            icon="el-icon-magic-stick"
+            @click="applyBatchDefaults"
+          >
+            填充空项
+          </el-button>
+          <el-popover placement="bottom-end" width="380" trigger="click" v-model="pastePopoverVisible">
+            <div>
+              <div style="font-size: 12px; color: #606266; margin-bottom: 6px">
+                每行输入或粘贴一个商家名称，点击生成后自动套用左侧默认值：
+              </div>
+              <el-input
+                v-model="batchPasteText"
+                type="textarea"
+                :rows="6"
+                placeholder="每行一个商家名称，例如：宜又佳（环球店）"
+              />
+              <div style="margin-top: 8px; text-align: right">
+                <el-button size="mini" @click="pastePopoverVisible = false">取消</el-button>
+                <el-button type="primary" size="mini" @click="generateRowsFromPaste">生成录入行</el-button>
+              </div>
+            </div>
+            <el-button slot="reference" type="success" plain size="mini" icon="el-icon-document-copy">
+              粘贴批量导入
+            </el-button>
+          </el-popover>
+        </div>
+      </div>
+
+      <el-table :data="batchRows" border size="mini" max-height="460" style="width: 100%">
+        <el-table-column type="index" label="#" width="44" align="center" />
+        <el-table-column label="商家名称 *" min-width="165">
+          <template slot-scope="scope">
+            <el-input v-model="scope.row.name" placeholder="请输入商家名称" size="small" />
+          </template>
+        </el-table-column>
+        <el-table-column label="负责人 *" min-width="120">
+          <template slot-scope="scope">
+            <el-select
+              v-model="scope.row.responsibleUserId"
+              filterable
+              clearable
+              placeholder="负责人"
+              size="small"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="user in userList"
+                :key="user.userId"
+                :label="user.nickName"
+                :value="user.userId"
+              />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="区域" min-width="155">
+          <template slot-scope="scope">
+            <el-cascader
+              v-model="scope.row.regionCode"
+              :options="areaOptions"
+              :props="areaProps"
+              placeholder="区域"
+              filterable
+              clearable
+              size="small"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="状态 *" width="95">
+          <template slot-scope="scope">
+            <el-select v-model="scope.row.status" size="small" style="width: 100%">
+              <el-option label="在卖" value="1" />
+              <el-option label="未上" value="2" />
+              <el-option label="未卖" value="3" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="联系电话" width="125">
+          <template slot-scope="scope">
+            <el-input v-model="scope.row.phone" placeholder="电话" size="small" />
+          </template>
+        </el-table-column>
+        <el-table-column label="详细地址" min-width="140">
+          <template slot-scope="scope">
+            <el-input v-model="scope.row.address" placeholder="地址" size="small" />
+          </template>
+        </el-table-column>
+        <el-table-column label="结款方式和地点" min-width="135">
+          <template slot-scope="scope">
+            <el-input v-model="scope.row.payWayAddress" placeholder="如：现结/月结" size="small" />
+          </template>
+        </el-table-column>
+        <el-table-column label="备注" min-width="115">
+          <template slot-scope="scope">
+            <el-input v-model="scope.row.remark" placeholder="备注" size="small" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="130" align="center">
+          <template slot-scope="scope">
+            <div class="batch-op-btns">
+              <el-button
+                type="text"
+                size="mini"
+                icon="el-icon-copy-document"
+                @click="copyBatchRow(scope.row)"
+              >
+                复制
+              </el-button>
+              <el-button
+                type="text"
+                size="mini"
+                icon="el-icon-delete"
+                style="color: #f56c6c"
+                @click="removeBatchRow(scope.$index)"
+              >
+                删除
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div style="margin-top: 10px">
+        <el-button plain size="mini" icon="el-icon-plus" @click="addBatchRow">
+          继续添加一家
+        </el-button>
+      </div>
+
+      <div slot="footer" class="dialog-footer">
+        <el-button @click="batchOpen = false">取 消</el-button>
+        <el-button
+          type="primary"
+          :loading="batchSubmitting"
+          @click="submitBatchForm"
+        >
+          保存 {{ batchRows.length }} 家
+        </el-button>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -282,6 +485,7 @@ import {
   getCustomer,
   delCustomer,
   addCustomer,
+  addBatchCustomer,
   updateCustomer,
 } from "@/api/system/customer";
 import { listUser } from "@/api/system/user";
@@ -309,6 +513,17 @@ export default {
       title: "",
       // 是否显示弹出层
       open: false,
+      // 批量录入弹窗
+      batchOpen: false,
+      batchSubmitting: false,
+      batchRows: [],
+      pastePopoverVisible: false,
+      batchPasteText: "",
+      batchDefaults: {
+        responsibleUserId: null,
+        regionCode: null,
+        status: "1",
+      },
       // 用户列表
       userList: [],
       // 地区选项
@@ -465,6 +680,133 @@ export default {
       this.open = true;
       this.title = "添加顾客";
     },
+    /** 批量录入按钮操作 */
+    handleBatchAdd() {
+      this.batchRows = [this.createBatchRow(), this.createBatchRow()];
+      this.batchOpen = true;
+    },
+    createBatchRow(source = {}) {
+      const def = this.batchDefaults || {};
+      const rawRegion = source.regionCode !== undefined ? source.regionCode : def.regionCode;
+      return {
+        name: source.name || "",
+        phone: source.phone || "",
+        responsibleUserId:
+          source.responsibleUserId !== undefined && source.responsibleUserId !== null
+            ? source.responsibleUserId
+            : def.responsibleUserId || null,
+        regionCode: Array.isArray(rawRegion) ? [...rawRegion] : rawRegion || null,
+        status: source.status ? String(source.status) : def.status || "1",
+        address: source.address || "",
+        payWayAddress: source.payWayAddress || "",
+        remark: source.remark || "",
+      };
+    },
+    addBatchRow() {
+      const last = this.batchRows[this.batchRows.length - 1] || {};
+      this.batchRows.push(
+        this.createBatchRow({
+          responsibleUserId: last.responsibleUserId,
+          regionCode: last.regionCode,
+          status: last.status,
+          payWayAddress: last.payWayAddress,
+        })
+      );
+    },
+    copyBatchRow(row) {
+      this.batchRows.push(this.createBatchRow(row));
+    },
+    removeBatchRow(index) {
+      if (this.batchRows.length === 1) {
+        this.$modal.msgWarning("至少保留一行商家");
+        return;
+      }
+      this.batchRows.splice(index, 1);
+    },
+    applyBatchDefaults() {
+      const def = this.batchDefaults || {};
+      this.batchRows.forEach((row) => {
+        if (!row.responsibleUserId && def.responsibleUserId) {
+          row.responsibleUserId = def.responsibleUserId;
+        }
+        if (
+          (!row.regionCode || (Array.isArray(row.regionCode) && row.regionCode.length === 0)) &&
+          def.regionCode
+        ) {
+          row.regionCode = Array.isArray(def.regionCode) ? [...def.regionCode] : def.regionCode;
+        }
+        if (!row.status && def.status) {
+          row.status = def.status;
+        }
+      });
+      this.$modal.msgSuccess("已填充空项");
+    },
+    generateRowsFromPaste() {
+      const names = (this.batchPasteText || "")
+        .split(/[\r\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (names.length === 0) {
+        this.$modal.msgWarning("请至少输入一行商家名称");
+        return;
+      }
+      const existingEmpty = this.batchRows.every((r) => !(r.name || "").trim());
+      const newRows = names.map((name) => this.createBatchRow({ name }));
+      this.batchRows = existingEmpty ? newRows : [...this.batchRows, ...newRows];
+      this.batchPasteText = "";
+      this.pastePopoverVisible = false;
+      this.$modal.msgSuccess(`已生成 ${newRows.length} 行，请核对负责人/区域后保存`);
+    },
+    normalizeRegionCode(val) {
+      if (Array.isArray(val) && val.length > 0) {
+        return val[val.length - 1];
+      }
+      return val || null;
+    },
+    resetBatchForm() {
+      this.batchRows = [];
+      this.batchSubmitting = false;
+      this.batchPasteText = "";
+      this.pastePopoverVisible = false;
+    },
+    submitBatchForm() {
+      for (let i = 0; i < this.batchRows.length; i++) {
+        const row = this.batchRows[i];
+        const rowNo = i + 1;
+        if (!row.name || !row.name.trim()) {
+          this.$modal.msgError(`第 ${rowNo} 行商家名称不能为空`);
+          return;
+        }
+        if (!row.responsibleUserId) {
+          this.$modal.msgError(`第 ${rowNo} 行负责人不能为空`);
+          return;
+        }
+        if (!row.status) {
+          this.$modal.msgError(`第 ${rowNo} 行状态不能为空`);
+          return;
+        }
+      }
+      const payload = this.batchRows.map((row) => ({
+        name: row.name.trim(),
+        phone: (row.phone || "").trim() || null,
+        responsibleUserId: row.responsibleUserId,
+        regionCode: this.normalizeRegionCode(row.regionCode),
+        status: Number(row.status),
+        address: (row.address || "").trim() || null,
+        payWayAddress: (row.payWayAddress || "").trim() || null,
+        remark: (row.remark || "").trim() || null,
+      }));
+      this.batchSubmitting = true;
+      addBatchCustomer(payload)
+        .then(() => {
+          this.$modal.msgSuccess(`批量录入成功，共 ${payload.length} 家商家`);
+          this.batchOpen = false;
+          this.getList();
+        })
+        .finally(() => {
+          this.batchSubmitting = false;
+        });
+    },
     /** 修改按钮操作 */
     handleUpdate(row) {
       this.reset();
@@ -564,3 +906,37 @@ export default {
   },
 };
 </script>
+<style scoped>
+.batch-toolbar {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+}
+
+.batch-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-toolbar-label {
+  font-size: 12px;
+  color: #606266;
+}
+
+.batch-op-btns {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.batch-op-btns .el-button {
+  margin-left: 0;
+  padding: 2px 0;
+}
+</style>

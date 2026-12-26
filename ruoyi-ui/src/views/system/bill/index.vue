@@ -825,8 +825,8 @@
         :closable="false"
         class="batch-tip"
       />
-      <el-table :data="batchRows" border size="mini" class="batch-table">
-        <el-table-column label="日期" min-width="150">
+      <el-table :data="batchRows" border size="mini" max-height="460" class="batch-table">
+        <el-table-column label="日期" width="145">
           <template slot-scope="scope">
             <el-date-picker
               v-model="scope.row.date"
@@ -838,7 +838,7 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="员工" min-width="160">
+        <el-table-column label="员工" min-width="125">
           <template slot-scope="scope">
             <el-select
               v-model="scope.row.invoiceUserId"
@@ -856,7 +856,7 @@
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column label="客户" min-width="180">
+        <el-table-column label="客户" min-width="155">
           <template slot-scope="scope">
             <el-select
               v-model="scope.row.customerId"
@@ -875,7 +875,7 @@
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column label="地区" min-width="190">
+        <el-table-column label="地区" min-width="155">
           <template slot-scope="scope">
             <el-cascader
               v-model="scope.row.regionCode"
@@ -889,7 +889,7 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="110">
+        <el-table-column label="类型" width="95">
           <template slot-scope="scope">
             <el-select
               v-model="scope.row.receiptType"
@@ -902,7 +902,7 @@
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column label="票数" width="100">
+        <el-table-column label="票数" width="80">
           <template slot-scope="scope">
             <el-input-number
               v-model="scope.row.ticketCount"
@@ -914,7 +914,7 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="金额" width="130">
+        <el-table-column label="金额" width="105">
           <template slot-scope="scope">
             <el-input
               v-model="scope.row.amount"
@@ -923,7 +923,7 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="备注" min-width="160">
+        <el-table-column label="备注" min-width="130">
           <template slot-scope="scope">
             <el-input
               v-model="scope.row.remark"
@@ -932,22 +932,27 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="操作" width="136" align="center">
           <template slot-scope="scope">
-            <el-button
-              type="text"
-              icon="el-icon-copy-document"
-              @click="copyBatchRow(scope.row)"
-            >
-              复制
-            </el-button>
-            <el-button
-              type="text"
-              icon="el-icon-delete"
-              @click="removeBatchRow(scope.$index)"
-            >
-              删除
-            </el-button>
+            <div class="batch-op-btns">
+              <el-button
+                type="text"
+                size="mini"
+                icon="el-icon-copy-document"
+                @click="copyBatchRow(scope.row)"
+              >
+                复制
+              </el-button>
+              <el-button
+                type="text"
+                size="mini"
+                icon="el-icon-delete"
+                class="op-btn-cancel-deliver"
+                @click="removeBatchRow(scope.$index)"
+              >
+                删除
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -3648,6 +3653,19 @@ export default {
 
 .batch-table {
   width: 100%;
+}
+
+.batch-op-btns {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.batch-op-btns .el-button {
+  margin-left: 0;
+  padding: 2px 0;
 }
 
 .batch-actions {
