@@ -38,6 +38,7 @@ import com.ruoyi.system.domain.query.req.BillRecordQuery;
 import com.ruoyi.system.domain.query.req.BillSettledReq;
 import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
+import com.ruoyi.system.domain.vo.DeliverMerchantSummaryVo;
 import com.ruoyi.system.domain.vo.MerchantMonthlyTicketOverviewVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
@@ -152,15 +153,23 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
     @Override
     @Transactional(rollbackFor = {Exception.class, RuntimeException.class})
     public AjaxResult batchDeliver(IdsReq req) {
+        if (req == null || CollectionUtils.isEmpty(req.getIds())) {
+            return AjaxResult.error("请选择要交票的票据");
+        }
         //生成交票记录 更改票据状态
         List<SlReceiptBill> slReceiptBills = slReceiptBillMapper.selectBatchByIds(req.getIds());
         if(CollectionUtils.isEmpty(slReceiptBills)){
-            return AjaxResult.success();
+            return AjaxResult.error("未找到对应的票据记录");
         }
-        Integer ticketTotalCount = slReceiptBills.stream().map(SlReceiptBill::getTicketCount).reduce(0, Integer::sum);
-        int size = slReceiptBills.stream().filter(slReceiptBill -> slReceiptBill.getStatus() != BillStatus.UNSETTLED.getCode()).collect(Collectors.toList()).size();
-        if (size > 0){
-            return AjaxResult.error("选择的票据存在已经结算，请重新选择");
+        Integer ticketTotalCount = slReceiptBills.stream()
+                .map(SlReceiptBill::getTicketCount)
+                .filter(Objects::nonNull)
+                .reduce(0, Integer::sum);
+        long invalidCount = slReceiptBills.stream()
+                .filter(slReceiptBill -> !Objects.equals(slReceiptBill.getStatus(), BillStatus.UNSETTLED.getCode()))
+                .count();
+        if (invalidCount > 0){
+            return AjaxResult.error("选择的票据存在已交票或已结算的记录，请重新选择");
         }
         Set<Long> idsSets = StreamUtils.toSet(slReceiptBills, SlReceiptBill::getId);
         String idsJsonStr = JSONUtil.toJsonStr(idsSets);
@@ -173,9 +182,14 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
         record.setReceiptIds(idsJsonStr);
         record.setReceiptCount(ticketTotalCount);
         record.setStatus(BillStatus.SETTLING.getCode());
-        record.setRemark("批量交票");
+        String customRemark = StringUtils.isNotBlank(req.getRemark()) ? req.getRemark().trim() : null;
+        record.setRemark(customRemark != null ? customRemark : (slReceiptBills.size() == 1 ? "单笔交票" : "批量交票"));
         record.setCreateTime(DateUtils.getNowDate());
-        record.setTotalAmount(slReceiptBills.stream().map(SlReceiptBill::getAmount).reduce(BigDecimal::add).orElse(BigDecimal.ZERO));
+        BigDecimal totalAmount = slReceiptBills.stream()
+                .map(SlReceiptBill::getAmount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        record.setTotalAmount(totalAmount);
         slReceiptBills.forEach(slReceiptBill -> {
             slReceiptBill.setStatus(BillStatus.SETTLING.getCode());
             slReceiptBill.setUpdateTime(DateUtils.getNowDate());
@@ -185,7 +199,380 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
         slReceiptSubmissionRecordMapper.insertSlReceiptSubmissionRecord(record);
 
         slReceiptBillMapper.updateBatch(slReceiptBills);
-        return AjaxResult.success();
+        Map<String, Object> result = new HashMap<>();
+        result.put("recordId", record.getId() == null ? "" : record.getId().toString());
+        result.put("billCount", slReceiptBills.size());
+        result.put("ticketCount", ticketTotalCount);
+        result.put("totalAmount", scale2(totalAmount));
+        return AjaxResult.success("交票成功", result);
+    }
+
+    @Override
+    @Transactional(rollbackFor = {Exception.class, RuntimeException.class})
+    public AjaxResult cancelDeliver(IdsReq req) {
+        if (req == null || CollectionUtils.isEmpty(req.getIds())) {
+            return AjaxResult.error("请选择需要取消交票的票据");
+        }
+        List<SlReceiptBill> bills = slReceiptBillMapper.selectBatchByIds(req.getIds());
+        if (CollectionUtils.isEmpty(bills)) {
+            return AjaxResult.error("未找到对应的票据记录");
+        }
+        boolean hasSettled = bills.stream().anyMatch(b -> Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()));
+        if (hasSettled) {
+            return AjaxResult.error("已结算的票据不可取消交票");
+        }
+        Set<Long> targetIds = bills.stream()
+                .filter(b -> Objects.equals(b.getStatus(), BillStatus.SETTLING.getCode()))
+                .map(SlReceiptBill::getId)
+                .collect(Collectors.toSet());
+        if (targetIds.isEmpty()) {
+            return AjaxResult.error("所选票据当前不是已交票状态");
+        }
+        String operatorId = SecurityUtils.getUserId().toString();
+        slReceiptBillMapper.resetToUnsettled(targetIds, operatorId);
+        reconcileSubmissionRecordsAfterCancel(targetIds);
+        return AjaxResult.success("取消交票成功，共 " + targetIds.size() + " 笔");
+    }
+
+    @Override
+    @Transactional(rollbackFor = {Exception.class, RuntimeException.class})
+    public AjaxResult cancelDeliverRecord(Long recordId) {
+        if (recordId == null) {
+            return AjaxResult.error("参数错误");
+        }
+        SlReceiptSubmissionRecord record = slReceiptSubmissionRecordMapper.selectById(recordId);
+        if (record == null) {
+            return AjaxResult.error("未找到该交票记录");
+        }
+        List<Long> billIds = parseReceiptIds(record.getReceiptIds());
+        if (CollectionUtils.isEmpty(billIds)) {
+            slReceiptSubmissionRecordMapper.deleteSlReceiptSubmissionRecordById(recordId);
+            return AjaxResult.success("交票记录已移除");
+        }
+        List<SlReceiptBill> bills = slReceiptBillMapper.selectBatchByIds(billIds);
+        Set<Long> cancelableIds = bills.stream()
+                .filter(b -> Objects.equals(b.getStatus(), BillStatus.SETTLING.getCode()))
+                .map(SlReceiptBill::getId)
+                .collect(Collectors.toSet());
+        if (cancelableIds.isEmpty()) {
+            return AjaxResult.error("该交票记录中的票据已全部结算，无法取消交票");
+        }
+        String operatorId = SecurityUtils.getUserId().toString();
+        slReceiptBillMapper.resetToUnsettled(cancelableIds, operatorId);
+        reconcileSubmissionRecordsAfterCancel(cancelableIds);
+        return AjaxResult.success("取消交票成功，共恢复 " + cancelableIds.size() + " 笔为未交票");
+    }
+
+    private void reconcileSubmissionRecordsAfterCancel(Set<Long> cancelledBillIds) {
+        if (CollectionUtils.isEmpty(cancelledBillIds)) {
+            return;
+        }
+        List<SlReceiptSubmissionRecord> allRecords = slReceiptSubmissionRecordMapper.listParams(new BillRecordQueryParam(), null);
+        if (CollectionUtils.isEmpty(allRecords)) {
+            return;
+        }
+        for (SlReceiptSubmissionRecord record : allRecords) {
+            List<Long> recordBillIds = parseReceiptIds(record.getReceiptIds());
+            if (CollectionUtils.isEmpty(recordBillIds)) {
+                continue;
+            }
+            boolean touched = recordBillIds.stream().anyMatch(cancelledBillIds::contains);
+            if (!touched) {
+                continue;
+            }
+            List<Long> remainIds = recordBillIds.stream()
+                    .filter(id -> !cancelledBillIds.contains(id))
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (remainIds.isEmpty()) {
+                slReceiptSubmissionRecordMapper.deleteSlReceiptSubmissionRecordById(record.getId());
+                continue;
+            }
+            List<SlReceiptBill> remainBills = slReceiptBillMapper.selectBatchByIds(remainIds);
+            if (CollectionUtils.isEmpty(remainBills)) {
+                slReceiptSubmissionRecordMapper.deleteSlReceiptSubmissionRecordById(record.getId());
+                continue;
+            }
+            List<Long> validRemainIds = remainBills.stream().map(SlReceiptBill::getId).collect(Collectors.toList());
+            int totalTicketCount = sumTicketCount(remainBills);
+            BigDecimal totalAmount = sumAmount(remainBills);
+            boolean allSettled = remainBills.stream()
+                    .allMatch(b -> Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()));
+            record.setReceiptIds(JSONUtil.toJsonStr(validRemainIds));
+            record.setReceiptCount(totalTicketCount);
+            record.setTotalAmount(totalAmount);
+            record.setStatus(allSettled ? BillStatus.SETTLED.getCode() : BillStatus.SETTLING.getCode());
+            slReceiptSubmissionRecordMapper.updateSlReceiptSubmissionRecord(record);
+        }
+    }
+
+    @Override
+    public DeliverMerchantSummaryVo deliverMerchantSummary(BillRecordQuery query) {
+        DeliverMerchantSummaryVo result = new DeliverMerchantSummaryVo();
+        BillRecordQueryParam queryParam = new BillRecordQueryParam();
+        if (query != null && StringUtils.isNotBlank(query.getNickName())) {
+            List<SysUser> sysUsers = sysUserMapper.likeByName(query.getNickName().trim());
+            if (CollectionUtils.isEmpty(sysUsers)) {
+                return result;
+            }
+            queryParam.setUserIds(StreamUtils.toSet(sysUsers, SysUser::getUserId));
+        }
+
+        List<SlReceiptSubmissionRecord> records = slReceiptSubmissionRecordMapper.listParams(queryParam, null);
+        if (CollectionUtils.isEmpty(records)) {
+            return result;
+        }
+
+        Set<Long> operatorIds = StreamUtils.toSet(records, SlReceiptSubmissionRecord::getOperatorId);
+        Map<Long, String> operatorNameMap = new HashMap<>();
+        if (CollectionUtils.isNotEmpty(operatorIds)) {
+            UserQueryParam userParam = new UserQueryParam();
+            userParam.setUserIds(operatorIds);
+            List<SysUser> users = iSysUserService.listParams(userParam, null);
+            operatorNameMap = StreamUtils.toMap2(users, SysUser::getUserId, SysUser::getNickName);
+        }
+
+        Map<Long, List<Long>> recordBillIdsMap = new LinkedHashMap<>();
+        Set<Long> allBillIds = new HashSet<>();
+        for (SlReceiptSubmissionRecord record : records) {
+            List<Long> ids = parseReceiptIds(record.getReceiptIds());
+            if (CollectionUtils.isNotEmpty(ids)) {
+                recordBillIdsMap.put(record.getId(), ids);
+                allBillIds.addAll(ids);
+            }
+        }
+        if (allBillIds.isEmpty()) {
+            return result;
+        }
+
+        List<SlReceiptBill> allBills = slReceiptBillMapper.selectBatchByIds(new ArrayList<>(allBillIds));
+        if (CollectionUtils.isEmpty(allBills)) {
+            return result;
+        }
+        Map<Long, SlReceiptBill> billMap = StreamUtils.toMap(allBills, SlReceiptBill::getId);
+
+        Set<Long> customerIds = StreamUtils.toSet(allBills, SlReceiptBill::getCustomerId);
+        Map<Long, SlCustomer> customerMap = new HashMap<>();
+        if (CollectionUtils.isNotEmpty(customerIds)) {
+            List<SlCustomer> customers = slCustomerMapper.selectByIds(customerIds);
+            customerMap = StreamUtils.toMap(customers, SlCustomer::getId);
+        }
+
+        Set<String> regionCodes = allBills.stream()
+                .map(SlReceiptBill::getRegionCode)
+                .filter(StringUtils::isNotBlank)
+                .collect(Collectors.toSet());
+        Map<String, String> regionNameMap = new HashMap<>();
+        if (CollectionUtils.isNotEmpty(regionCodes)) {
+            List<SlRegion> regions = slRegionMapper.selectByCodes(regionCodes);
+            regionNameMap = StreamUtils.toMap2(regions, SlRegion::getCode, SlRegion::getName);
+        }
+
+        Map<Long, DeliverMerchantSummaryVo.MerchantRowVo> merchantRowMap = new LinkedHashMap<>();
+        Map<Long, List<LocalDate>> merchantAllDates = new HashMap<>();
+        Map<Long, List<LocalDate>> merchantUnpaidDates = new HashMap<>();
+        Map<Long, Set<String>> merchantRemarkSets = new HashMap<>();
+        Map<Long, String> finalOperatorMap = operatorNameMap;
+        Map<Long, SlCustomer> finalCustomerMap = customerMap;
+        Map<String, String> finalRegionMap = regionNameMap;
+        DateTimeFormatter dtFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+        for (SlReceiptSubmissionRecord record : records) {
+            List<Long> rBillIds = recordBillIdsMap.get(record.getId());
+            if (CollectionUtils.isEmpty(rBillIds)) {
+                continue;
+            }
+            List<SlReceiptBill> rBills = rBillIds.stream()
+                    .map(billMap::get)
+                    .filter(Objects::nonNull)
+                    .filter(b -> b.getCustomerId() != null)
+                    .collect(Collectors.toList());
+            if (rBills.isEmpty()) {
+                continue;
+            }
+            LocalDate recDate = record.getRecordDate() != null
+                    ? toLocalDate(record.getRecordDate())
+                    : (record.getCreateTime() != null ? toLocalDate(record.getCreateTime()) : LocalDate.now());
+            String recDateStr = formatLocalDate(recDate);
+            String createTimeStr = record.getCreateTime() != null
+                    ? record.getCreateTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime().format(dtFmt)
+                    : recDateStr;
+            String operatorName = finalOperatorMap.getOrDefault(record.getOperatorId(), "-");
+            String recRemark = StringUtils.isNotBlank(record.getRemark()) ? record.getRemark().trim() : "";
+            boolean isCustomRemark = StringUtils.isNotBlank(recRemark)
+                    && !"批量交票".equals(recRemark)
+                    && !"单笔交票".equals(recRemark);
+
+            Map<Long, List<SlReceiptBill>> byCustomer = rBills.stream()
+                    .collect(Collectors.groupingBy(SlReceiptBill::getCustomerId, LinkedHashMap::new, Collectors.toList()));
+
+            for (Map.Entry<Long, List<SlReceiptBill>> entry : byCustomer.entrySet()) {
+                Long cid = entry.getKey();
+                List<SlReceiptBill> cBills = entry.getValue();
+                DeliverMerchantSummaryVo.MerchantRowVo row = merchantRowMap.computeIfAbsent(cid, id -> {
+                    DeliverMerchantSummaryVo.MerchantRowVo m = new DeliverMerchantSummaryVo.MerchantRowVo();
+                    m.setCustomerId(String.valueOf(id));
+                    SlCustomer cust = finalCustomerMap.get(id);
+                    m.setCustomerName(cust != null && StringUtils.isNotBlank(cust.getName()) ? cust.getName() : "未知商家");
+                    String rc = cBills.get(0).getRegionCode();
+                    m.setRegionName(StringUtils.isNotBlank(rc) ? finalRegionMap.getOrDefault(rc, "-") : "-");
+                    return m;
+                });
+
+                List<SlReceiptBill> paidBills = cBills.stream()
+                        .filter(b -> Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()))
+                        .collect(Collectors.toList());
+                List<SlReceiptBill> unpaidBills = cBills.stream()
+                        .filter(b -> !Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()))
+                        .collect(Collectors.toList());
+
+                int batchTicketCount = sumTicketCount(cBills);
+                BigDecimal batchTotalAmount = sumAmount(cBills);
+                int batchPaidTickets = sumTicketCount(paidBills);
+                BigDecimal batchPaidAmount = sumAmount(paidBills);
+                int batchUnpaidTickets = sumTicketCount(unpaidBills);
+                BigDecimal batchUnpaidAmount = sumAmount(unpaidBills);
+
+                row.setDeliverCount(row.getDeliverCount() + 1);
+                row.setTotalBillCount(row.getTotalBillCount() + cBills.size());
+                row.setTotalTicketCount(row.getTotalTicketCount() + batchTicketCount);
+                row.setTotalAmount(scale2(row.getTotalAmount().add(batchTotalAmount)));
+                row.setPaidTicketCount(row.getPaidTicketCount() + batchPaidTickets);
+                row.setPaidAmount(scale2(row.getPaidAmount().add(batchPaidAmount)));
+                row.setUnpaidBillCount(row.getUnpaidBillCount() + unpaidBills.size());
+                row.setUnpaidTicketCount(row.getUnpaidTicketCount() + batchUnpaidTickets);
+                row.setUnpaidAmount(scale2(row.getUnpaidAmount().add(batchUnpaidAmount)));
+
+                merchantAllDates.computeIfAbsent(cid, k -> new ArrayList<>()).add(recDate);
+                if (!unpaidBills.isEmpty()) {
+                    merchantUnpaidDates.computeIfAbsent(cid, k -> new ArrayList<>()).add(recDate);
+                }
+                if (isCustomRemark) {
+                    merchantRemarkSets.computeIfAbsent(cid, k -> new LinkedHashSet<>()).add(recDateStr + "：" + recRemark);
+                }
+
+                DeliverMerchantSummaryVo.MerchantBatchVo batch = new DeliverMerchantSummaryVo.MerchantBatchVo();
+                batch.setRecordId(String.valueOf(record.getId()));
+                batch.setRecordDate(recDateStr);
+                batch.setCreateTime(createTimeStr);
+                batch.setOperatorName(operatorName);
+                batch.setRemark(recRemark);
+                batch.setBillCount(cBills.size());
+                batch.setTicketCount(batchTicketCount);
+                batch.setTotalAmount(scale2(batchTotalAmount));
+                batch.setPaidTicketCount(batchPaidTickets);
+                batch.setPaidAmount(scale2(batchPaidAmount));
+                batch.setUnpaidBillCount(unpaidBills.size());
+                batch.setUnpaidTicketCount(batchUnpaidTickets);
+                batch.setUnpaidAmount(scale2(batchUnpaidAmount));
+                batch.setStatus(unpaidBills.isEmpty() ? BillStatus.SETTLED.getCode() : BillStatus.SETTLING.getCode());
+                batch.setUnpaidBillIds(unpaidBills.stream().map(b -> String.valueOf(b.getId())).collect(Collectors.toList()));
+                batch.setAllBillIds(cBills.stream().map(b -> String.valueOf(b.getId())).collect(Collectors.toList()));
+                row.getBatches().add(batch);
+            }
+        }
+
+        LocalDate today = LocalDate.now();
+        String customerKeyword = (query != null && StringUtils.isNotBlank(query.getCustomerName()))
+                ? query.getCustomerName().trim().toLowerCase() : null;
+        Integer statusFilter = query != null ? query.getStatus() : null;
+
+        List<DeliverMerchantSummaryVo.MerchantRowVo> filteredRows = new ArrayList<>();
+        DeliverMerchantSummaryVo.SummaryVo summary = new DeliverMerchantSummaryVo.SummaryVo();
+
+        for (Map.Entry<Long, DeliverMerchantSummaryVo.MerchantRowVo> entry : merchantRowMap.entrySet()) {
+            Long cid = entry.getKey();
+            DeliverMerchantSummaryVo.MerchantRowVo row = entry.getValue();
+            List<LocalDate> allDates = merchantAllDates.getOrDefault(cid, Collections.emptyList());
+            List<LocalDate> unpaidDates = merchantUnpaidDates.getOrDefault(cid, Collections.emptyList());
+            if (!allDates.isEmpty()) {
+                LocalDate minAll = allDates.stream().min(LocalDate::compareTo).get();
+                LocalDate maxAll = allDates.stream().max(LocalDate::compareTo).get();
+                row.setEarliestDeliverTime(formatLocalDate(minAll));
+                row.setLatestDeliverTime(formatLocalDate(maxAll));
+            }
+            if (!unpaidDates.isEmpty()) {
+                LocalDate minUnpaid = unpaidDates.stream().min(LocalDate::compareTo).get();
+                row.setEarliestUnpaidTime(formatLocalDate(minUnpaid));
+                row.setUnpaidDays((int) ChronoUnit.DAYS.between(minUnpaid, today));
+                row.setStatus(BillStatus.SETTLING.getCode());
+            } else {
+                row.setEarliestUnpaidTime("");
+                row.setUnpaidDays(0);
+                row.setStatus(BillStatus.SETTLED.getCode());
+            }
+            Set<String> rSet = merchantRemarkSets.get(cid);
+            if (rSet != null) {
+                row.setRemarks(new ArrayList<>(rSet));
+            }
+            row.getBatches().sort(Comparator.comparing(DeliverMerchantSummaryVo.MerchantBatchVo::getRecordDate, Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(DeliverMerchantSummaryVo.MerchantBatchVo::getCreateTime, Comparator.nullsLast(Comparator.reverseOrder())));
+
+            if (customerKeyword != null && !row.getCustomerName().toLowerCase().contains(customerKeyword)) {
+                continue;
+            }
+            if (statusFilter != null && !Objects.equals(row.getStatus(), statusFilter)) {
+                continue;
+            }
+            filteredRows.add(row);
+
+            summary.setMerchantCount(summary.getMerchantCount() + 1);
+            if (Objects.equals(row.getStatus(), BillStatus.SETTLING.getCode())) {
+                summary.setPendingMerchantCount(summary.getPendingMerchantCount() + 1);
+            }
+            summary.setTotalDeliverTimes(summary.getTotalDeliverTimes() + row.getDeliverCount());
+            summary.setUnpaidBillCount(summary.getUnpaidBillCount() + row.getUnpaidBillCount());
+            summary.setUnpaidTicketCount(summary.getUnpaidTicketCount() + row.getUnpaidTicketCount());
+            summary.setUnpaidAmount(scale2(summary.getUnpaidAmount().add(row.getUnpaidAmount())));
+            summary.setPaidTicketCount(summary.getPaidTicketCount() + row.getPaidTicketCount());
+            summary.setPaidAmount(scale2(summary.getPaidAmount().add(row.getPaidAmount())));
+        }
+
+        String sortMode = (query != null && StringUtils.isNotBlank(query.getSortMode()))
+                ? query.getSortMode().trim() : "unpaidAmount_desc";
+        filteredRows.sort(buildMerchantRowComparator(sortMode));
+
+        result.setSummary(summary);
+        result.setRows(filteredRows);
+        result.setTotal((long) filteredRows.size());
+        return result;
+    }
+
+    private Comparator<DeliverMerchantSummaryVo.MerchantRowVo> buildMerchantRowComparator(String sortMode) {
+        Comparator<DeliverMerchantSummaryVo.MerchantRowVo> byEarliestAsc = (a, b) -> {
+            String da = StringUtils.isNotBlank(a.getEarliestUnpaidTime()) ? a.getEarliestUnpaidTime()
+                    : (StringUtils.isNotBlank(a.getEarliestDeliverTime()) ? a.getEarliestDeliverTime() : "9999-99-99");
+            String db = StringUtils.isNotBlank(b.getEarliestUnpaidTime()) ? b.getEarliestUnpaidTime()
+                    : (StringUtils.isNotBlank(b.getEarliestDeliverTime()) ? b.getEarliestDeliverTime() : "9999-99-99");
+            return da.compareTo(db);
+        };
+        Comparator<DeliverMerchantSummaryVo.MerchantRowVo> byLatestDesc = (a, b) -> {
+            String da = StringUtils.isNotBlank(a.getLatestDeliverTime()) ? a.getLatestDeliverTime() : "0000-00-00";
+            String db = StringUtils.isNotBlank(b.getLatestDeliverTime()) ? b.getLatestDeliverTime() : "0000-00-00";
+            return db.compareTo(da);
+        };
+        switch (sortMode) {
+            case "unpaidAmount_asc":
+                return Comparator.comparing(DeliverMerchantSummaryVo.MerchantRowVo::getUnpaidAmount)
+                        .thenComparing(byEarliestAsc);
+            case "totalAmount_desc":
+                return Comparator.comparing(DeliverMerchantSummaryVo.MerchantRowVo::getTotalAmount).reversed()
+                        .thenComparing(byEarliestAsc);
+            case "time_asc":
+                return Comparator.<DeliverMerchantSummaryVo.MerchantRowVo, Integer>comparing(r -> Objects.equals(r.getStatus(), BillStatus.SETTLING.getCode()) ? 0 : 1)
+                        .thenComparing(byEarliestAsc)
+                        .thenComparing(Comparator.comparing(DeliverMerchantSummaryVo.MerchantRowVo::getUnpaidAmount).reversed());
+            case "time_desc":
+                return byLatestDesc
+                        .thenComparing(Comparator.comparing(DeliverMerchantSummaryVo.MerchantRowVo::getUnpaidAmount).reversed());
+            case "deliverCount_desc":
+                return Comparator.comparing(DeliverMerchantSummaryVo.MerchantRowVo::getDeliverCount).reversed()
+                        .thenComparing(Comparator.comparing(DeliverMerchantSummaryVo.MerchantRowVo::getUnpaidAmount).reversed());
+            case "unpaidAmount_desc":
+            default:
+                return Comparator.comparing(DeliverMerchantSummaryVo.MerchantRowVo::getUnpaidAmount).reversed()
+                        .thenComparing(byEarliestAsc);
+        }
     }
 
     @Override
@@ -220,14 +607,17 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
             slReceiptSubmissionRecord.setStatusName(BillStatus.getByCode(slReceiptSubmissionRecord.getStatus()).getDesc());
             String receiptIds = slReceiptSubmissionRecord.getReceiptIds();
             List<Long> billItemIds = JSONUtil.toList(receiptIds, Long.class);
-            List<SlReceiptBill> bills = StreamUtils.toList(billItemIds, billMap::get);
-            List<SlReceiptBill> settledBills = StreamUtils.filter(bills, bill -> bill.getStatus() == BillStatus.SETTLED.getCode());
-            BigDecimal settledAmount = settledBills.stream().map(SlReceiptBill::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-            Integer settledCount = settledBills.stream().map(SlReceiptBill::getTicketCount).reduce(0, Integer::sum);
-            Integer totalCount = bills.stream().map(SlReceiptBill::getTicketCount).reduce(0, Integer::sum);
+            List<SlReceiptBill> bills = StreamUtils.toList(billItemIds, billMap::get).stream()
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toList());
+            List<SlReceiptBill> settledBills = StreamUtils.filter(bills, bill -> Objects.equals(bill.getStatus(), BillStatus.SETTLED.getCode()));
+            BigDecimal settledAmount = sumAmount(settledBills);
+            Integer settledCount = sumTicketCount(settledBills);
+            Integer totalCount = sumTicketCount(bills);
             //根据billids获取customer名称
             String nameCollect = billItemIds.stream()
                     .map(billNameMap::get)
+                    .filter(StringUtils::isNotBlank)
                     .distinct()  // 去除重复的名称
                     .collect(Collectors.joining(","));
             slReceiptSubmissionRecord.setDesc(nameCollect);
@@ -235,7 +625,7 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
             slReceiptSubmissionRecord.setSettledCount(settledCount);
             slReceiptSubmissionRecord.setReceiptCount(totalCount);
 
-            int status = settledBills.size() == bills.size() ? BillStatus.SETTLED.getCode() : BillStatus.SETTLING.getCode();
+            int status = !bills.isEmpty() && settledBills.size() == bills.size() ? BillStatus.SETTLED.getCode() : BillStatus.SETTLING.getCode();
             slReceiptSubmissionRecord.setStatus(status);
             slReceiptSubmissionRecord.setStatusName(BillStatus.getByCode(status).getDesc());
         });

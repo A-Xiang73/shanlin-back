@@ -14,6 +14,7 @@ import com.ruoyi.system.domain.query.req.BillRecordQuery;
 import com.ruoyi.system.domain.query.req.BillSettledReq;
 import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
+import com.ruoyi.system.domain.vo.DeliverMerchantSummaryVo;
 import com.ruoyi.system.domain.vo.MerchantMonthlyTicketOverviewVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
@@ -89,6 +90,12 @@ public interface ISlReceiptBillService
     SlReceiptBillStatisticsVo statisticsAmountAndCount(@Param("params") BillPageQuery query);
 
     AjaxResult batchDeliver(IdsReq req);
+
+    AjaxResult cancelDeliver(IdsReq req);
+
+    AjaxResult cancelDeliverRecord(Long recordId);
+
+    DeliverMerchantSummaryVo deliverMerchantSummary(BillRecordQuery query);
 
     TableDataInfo deliverList(BillRecordQuery query);
 

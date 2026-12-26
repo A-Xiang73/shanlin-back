@@ -582,7 +582,7 @@
       <el-table-column
         label="操作"
         align="center"
-        width="180"
+        width="255"
         fixed="right"
         class-name="small-padding fixed-width"
       >
@@ -616,6 +616,28 @@
             </el-button>
           </template>
           <template v-else>
+            <el-button
+              v-if="scope.row.status === 0"
+              size="mini"
+              type="text"
+              icon="el-icon-document-checked"
+              class="op-btn-deliver"
+              @click="handleDelivery(scope.row)"
+              v-hasPermi="['system:bill:edit']"
+            >
+              交票
+            </el-button>
+            <el-button
+              v-else-if="scope.row.status === 1"
+              size="mini"
+              type="text"
+              icon="el-icon-refresh-left"
+              class="op-btn-cancel-deliver"
+              @click="handleCancelDelivery(scope.row)"
+              v-hasPermi="['system:bill:edit']"
+            >
+              取消交票
+            </el-button>
             <el-button
               size="mini"
               type="text"
@@ -951,152 +973,511 @@
       </div>
     </el-dialog>
 
-    <!-- 交票记录列表 -->
+    <!-- 交票确认弹窗（支持批量交票 & 单笔交票，展示票数金额并可填写备注） -->
+    <el-dialog
+      :title="deliverDialogTitle"
+      :visible.sync="deliverDialogOpen"
+      width="540px"
+      append-to-body
+      @close="resetDeliverDialog"
+    >
+      <el-alert
+        v-if="deliverSkippedCount > 0"
+        :title="`已自动跳过 ${deliverSkippedCount} 条非“未交票”状态的记录，本次仅提交未交票票据。`"
+        type="warning"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 14px"
+      />
+      <div class="deliver-summary-box">
+        <div class="deliver-summary-item">
+          <div class="deliver-summary-label">交票记录数</div>
+          <div class="deliver-summary-value">{{ deliverPreview.billCount }} 笔</div>
+        </div>
+        <div class="deliver-summary-divider"></div>
+        <div class="deliver-summary-item">
+          <div class="deliver-summary-label">交票总票数</div>
+          <div class="deliver-summary-value is-primary">{{ deliverPreview.ticketCount }} 票</div>
+        </div>
+        <div class="deliver-summary-divider"></div>
+        <div class="deliver-summary-item">
+          <div class="deliver-summary-label">交票总金额</div>
+          <div class="deliver-summary-value is-amount">¥{{ deliverPreview.totalAmount }}</div>
+        </div>
+      </div>
+      <div v-if="deliverPreview.customerNames.length > 0" class="deliver-customers-line">
+        <span class="deliver-customers-label">涉及商家（{{ deliverPreview.customerNames.length }} 家）：</span>
+        <span class="deliver-customers-text">{{ deliverCustomerSummaryText }}</span>
+      </div>
+      <el-form label-width="80px" size="small" style="margin-top: 16px">
+        <el-form-item label="交票日期">
+          <el-date-picker
+            v-model="deliverForm.outTicketTime"
+            type="date"
+            value-format="yyyy-MM-dd"
+            placeholder="选择交票日期"
+            :clearable="false"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="交票备注">
+          <el-input
+            v-model="deliverForm.remark"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+            placeholder="选填：如不需要备注可留空（例：已当面交给王经理、微信同步对账）"
+          />
+        </el-form-item>
+      </el-form>
+      <div slot="footer" class="dialog-footer">
+        <el-button @click="deliverDialogOpen = false">取 消</el-button>
+        <el-button
+          type="primary"
+          :loading="deliverSubmitting"
+          @click="confirmDeliverSubmit"
+        >
+          确认交票（{{ deliverPreview.ticketCount }}票 / ¥{{ deliverPreview.totalAmount }}）
+        </el-button>
+      </div>
+    </el-dialog>
+
+    <!-- 交票记录列表（默认按商家维度汇总，可切换按交票批次查看） -->
     <el-dialog
       :title="deliveryRecordTitle"
       :visible.sync="deliveryRecordOpen"
-      width="80%"
+      width="90%"
+      top="5vh"
       append-to-body
+      custom-class="delivery-record-dialog"
     >
-      <!-- 查询表单 -->
-      <el-form
-        :model="deliveryRecordQueryParams"
-        ref="deliveryRecordQueryForm"
-        size="small"
-        :inline="true"
-        label-width="68px"
-      >
-        <el-form-item label="交票人" prop="nickName">
-          <el-select
-            v-model="deliveryRecordQueryParams.nickName"
-            placeholder="请选择交票人"
-            clearable
-            filterable
-            remote
-            :remote-method="searchDeliveryUsers"
-            :loading="deliveryUserLoading"
-            style="width: 200px"
-          >
-            <el-option
-              v-for="user in deliveryUserList"
-              :key="user.userId"
-              :label="user.nickName"
-              :value="user.nickName"
-            >
-            </el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item label="商家名称" prop="customerName">
-          <el-input
-            v-model="deliveryRecordQueryParams.customerName"
-            placeholder="请输入商家名称"
-            clearable
-            style="width: 200px"
-            @keyup.enter.native="handleDeliveryRecordQuery"
-          />
-        </el-form-item>
-        <el-form-item label="状态" prop="status">
-          <el-select
-            v-model="deliveryRecordQueryParams.status"
-            placeholder="请选择状态"
-            clearable
-            size="small"
-            style="width: 120px"
-          >
-            <el-option label="交票" value="1" />
-            <el-option label="结算" value="2" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button
-            type="primary"
-            icon="el-icon-search"
-            size="mini"
-            @click="handleDeliveryRecordQuery"
-          >
-            搜索
-          </el-button>
-          <el-button
-            icon="el-icon-refresh"
-            size="mini"
-            @click="resetDeliveryRecordQuery"
-          >
-            重置
-          </el-button>
-        </el-form-item>
-      </el-form>
+      <el-tabs v-model="deliveryViewMode" class="delivery-view-tabs" @tab-click="handleDeliveryViewChange">
+        <el-tab-pane label="按商家汇总" name="merchant" />
+        <el-tab-pane label="按交票批次" name="batch" />
+      </el-tabs>
 
-      <el-table
-        v-loading="deliveryRecordLoading"
-        :data="deliveryRecordList"
-        @selection-change="handleDeliveryRecordSelectionChange"
-      >
-        <el-table-column type="selection" width="55" align="center" />
-        <el-table-column label="交票id" align="center" prop="id" />
-        <el-table-column label="交票人" align="center" prop="operatorName" />
-        <el-table-column label="交票时间" align="center" prop="createTime">
-          <template slot-scope="scope">
-            <span>{{ parseTime(scope.row.createTime) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="票据数量" align="center" prop="receiptCount" />
-        <el-table-column label="总金额" align="center" prop="totalAmount" />
-        <el-table-column
-          label="已结算票据"
-          align="center"
-          prop="settledCount"
-        />
-        <el-table-column
-          label="已结算金额"
-          align="center"
-          prop="settledAmount"
-        />
-        <el-table-column label="状态" align="center">
-          <template slot-scope="scope">
-            <el-tag
-              :type="scope.row.status === 1 ? 'warning' : 'success'"
+      <!-- 按商家汇总视图 -->
+      <div v-if="deliveryViewMode === 'merchant'">
+        <div class="deliver-kpi-grid">
+          <div class="deliver-kpi-card">
+            <div class="deliver-kpi-label">待打款商家 / 交票商家</div>
+            <div class="deliver-kpi-val">
+              <span class="is-orange">{{ merchantDeliverySummary.pendingMerchantCount }}</span>
+              <span class="deliver-kpi-sub"> / {{ merchantDeliverySummary.merchantCount }} 家</span>
+            </div>
+          </div>
+          <div class="deliver-kpi-card">
+            <div class="deliver-kpi-label">剩余未打款票数</div>
+            <div class="deliver-kpi-val is-orange">
+              {{ merchantDeliverySummary.unpaidTicketCount }} <span class="deliver-kpi-sub">票（{{ merchantDeliverySummary.unpaidBillCount }}笔）</span>
+            </div>
+          </div>
+          <div class="deliver-kpi-card is-highlight">
+            <div class="deliver-kpi-label">剩余未打款金额</div>
+            <div class="deliver-kpi-val is-danger">¥{{ formatMoney(merchantDeliverySummary.unpaidAmount) }}</div>
+          </div>
+          <div class="deliver-kpi-card">
+            <div class="deliver-kpi-label">已打款金额 / 累计交票次数</div>
+            <div class="deliver-kpi-val is-success">
+              ¥{{ formatMoney(merchantDeliverySummary.paidAmount) }}
+              <span class="deliver-kpi-sub"> / {{ merchantDeliverySummary.totalDeliverTimes }} 次</span>
+            </div>
+          </div>
+        </div>
+
+        <el-form
+          :model="merchantDeliveryQuery"
+          size="small"
+          :inline="true"
+          label-width="68px"
+          class="delivery-filter-form"
+        >
+          <el-form-item label="商家名称">
+            <el-input
+              v-model="merchantDeliveryQuery.customerName"
+              placeholder="输入商家名称搜索"
+              clearable
+              style="width: 190px"
+              @keyup.enter.native="getMerchantDeliveryRecords"
+            />
+          </el-form-item>
+          <el-form-item label="交票人">
+            <el-select
+              v-model="merchantDeliveryQuery.nickName"
+              placeholder="全部交票人"
+              clearable
+              filterable
+              style="width: 140px"
+              @visible-change="handleUserDropdownVisible"
+            >
+              <el-option
+                v-for="user in userList"
+                :key="user.userId"
+                :label="user.nickName"
+                :value="user.nickName"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="打款状态">
+            <el-select
+              v-model="merchantDeliveryQuery.status"
+              placeholder="全部状态"
+              clearable
+              style="width: 120px"
+            >
+              <el-option label="待打款" :value="1" />
+              <el-option label="已结清" :value="2" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="排序条件">
+            <el-select
+              v-model="merchantDeliveryQuery.sortMode"
+              style="width: 195px"
+              @change="getMerchantDeliveryRecords"
+            >
+              <el-option label="待打款金额：从大到小" value="unpaidAmount_desc" />
+              <el-option label="待打款金额：从小到大" value="unpaidAmount_asc" />
+              <el-option label="时间：从远到近（催款优先）" value="time_asc" />
+              <el-option label="时间：从近到远" value="time_desc" />
+              <el-option label="总交票金额：从大到小" value="totalAmount_desc" />
+              <el-option label="交票次数：从多到少" value="deliverCount_desc" />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <el-button
+              type="primary"
+              icon="el-icon-search"
+              size="mini"
+              @click="getMerchantDeliveryRecords"
+            >
+              搜索
+            </el-button>
+            <el-button
+              icon="el-icon-refresh"
+              size="mini"
+              @click="resetMerchantDeliveryQuery"
+            >
+              重置
+            </el-button>
+          </el-form-item>
+        </el-form>
+
+        <el-table
+          ref="merchantDeliveryTable"
+          v-loading="merchantDeliveryLoading"
+          :data="merchantDeliveryList"
+          row-key="customerId"
+          border
+          stripe
+          size="small"
+          max-height="500"
+        >
+          <el-table-column type="expand" width="44">
+            <template slot-scope="scope">
+              <div class="merchant-expand-wrap">
+                <div class="merchant-expand-title">
+                  {{ scope.row.customerName }} — 交票批次明细（共 {{ scope.row.batches.length }} 次）
+                </div>
+                <el-table
+                  :data="scope.row.batches"
+                  border
+                  size="mini"
+                  :header-cell-style="{ background: '#f5f7fa', color: '#606266' }"
+                >
+                  <el-table-column label="批次ID" prop="recordId" width="80" align="center" />
+                  <el-table-column label="交票日期" prop="recordDate" width="110" align="center" />
+                  <el-table-column label="交票人" prop="operatorName" width="100" align="center" />
+                  <el-table-column label="本次交票" width="130" align="center">
+                    <template slot-scope="b">
+                      {{ b.row.ticketCount }} 票 / ¥{{ formatMoney(b.row.totalAmount) }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="剩余未打款" width="145" align="center">
+                    <template slot-scope="b">
+                      <span v-if="b.row.unpaidTicketCount > 0" class="text-danger-bold">
+                        {{ b.row.unpaidTicketCount }} 票 / ¥{{ formatMoney(b.row.unpaidAmount) }}
+                      </span>
+                      <span v-else class="text-success">已结清</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="备注" prop="remark" min-width="180" show-overflow-tooltip>
+                    <template slot-scope="b">
+                      <span>{{ b.row.remark || "-" }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="状态" width="90" align="center">
+                    <template slot-scope="b">
+                      <el-tag :type="b.row.status === 1 ? 'warning' : 'success'" size="mini">
+                        {{ b.row.status === 1 ? "待打款" : "已结清" }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="210" align="center">
+                    <template slot-scope="b">
+                      <el-button
+                        size="mini"
+                        type="text"
+                        icon="el-icon-view"
+                        @click="viewMerchantBatchDetail(scope.row, b.row)"
+                      >
+                        详情
+                      </el-button>
+                      <el-button
+                        v-if="b.row.unpaidBillIds && b.row.unpaidBillIds.length > 0"
+                        size="mini"
+                        type="text"
+                        icon="el-icon-check"
+                        class="text-success"
+                        @click="handleMerchantQuickPay(scope.row.customerName, b.row.unpaidBillIds, b.row.unpaidTicketCount, b.row.unpaidAmount)"
+                        v-hasPermi="['system:bill:edit']"
+                      >
+                        确认打款
+                      </el-button>
+                      <el-button
+                        v-if="b.row.unpaidBillIds && b.row.unpaidBillIds.length > 0"
+                        size="mini"
+                        type="text"
+                        icon="el-icon-refresh-left"
+                        class="op-btn-cancel-deliver"
+                        @click="handleCancelMerchantBills(scope.row.customerName, b.row.unpaidBillIds, b.row.unpaidTicketCount, b.row.unpaidAmount)"
+                        v-hasPermi="['system:bill:edit']"
+                      >
+                        取消交票
+                      </el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="商家名称" min-width="200">
+            <template slot-scope="scope">
+              <div class="merchant-name-cell">
+                <span class="merchant-name-main">{{ scope.row.customerName }}</span>
+                <span v-if="scope.row.regionName && scope.row.regionName !== '-'" class="merchant-region-sub">{{ scope.row.regionName }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="交票次数" width="95" align="center" prop="deliverCount">
+            <template slot-scope="scope">
+              <el-tag type="info" size="small" effect="plain">{{ scope.row.deliverCount }} 次</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="剩余未打款票数" width="125" align="center" prop="unpaidTicketCount">
+            <template slot-scope="scope">
+              <span v-if="scope.row.unpaidTicketCount > 0" class="text-orange-bold">
+                {{ scope.row.unpaidTicketCount }} 票
+              </span>
+              <span v-else class="text-success">0 票</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="剩余未打款金额" width="140" align="right" prop="unpaidAmount">
+            <template slot-scope="scope">
+              <span v-if="scope.row.unpaidAmount > 0" class="text-danger-bold">
+                ¥{{ formatMoney(scope.row.unpaidAmount) }}
+              </span>
+              <span v-else class="text-success">¥0.00</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="已打款（票/元）" width="145" align="center">
+            <template slot-scope="scope">
+              <span>{{ scope.row.paidTicketCount }} 票 / ¥{{ formatMoney(scope.row.paidAmount) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="累计交票（票/元）" width="150" align="center">
+            <template slot-scope="scope">
+              <span>{{ scope.row.totalTicketCount }} 票 / ¥{{ formatMoney(scope.row.totalAmount) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="最早交票 / 账龄" width="165" align="center">
+            <template slot-scope="scope">
+              <div v-if="scope.row.earliestUnpaidTime">
+                <div>{{ scope.row.earliestUnpaidTime }}</div>
+                <el-tag
+                  size="mini"
+                  :type="scope.row.unpaidDays >= 15 ? 'danger' : scope.row.unpaidDays >= 7 ? 'warning' : 'info'"
+                  style="margin-top: 2px"
+                >
+                  未结 {{ scope.row.unpaidDays }} 天
+                </el-tag>
+              </div>
+              <span v-else>{{ scope.row.earliestDeliverTime || "-" }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="85" align="center">
+            <template slot-scope="scope">
+              <el-tag :type="scope.row.status === 1 ? 'warning' : 'success'" size="small">
+                {{ scope.row.status === 1 ? "待打款" : "已结清" }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="备注" min-width="150" show-overflow-tooltip>
+            <template slot-scope="scope">
+              <span v-if="scope.row.remarks && scope.row.remarks.length > 0">{{ scope.row.remarks.join("；") }}</span>
+              <span v-else class="text-muted">-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="175" align="center" fixed="right">
+            <template slot-scope="scope">
+              <el-button
+                size="mini"
+                type="text"
+                icon="el-icon-tickets"
+                @click="toggleMerchantExpand(scope.row)"
+              >
+                交票明细
+              </el-button>
+              <el-button
+                v-if="scope.row.unpaidTicketCount > 0"
+                size="mini"
+                type="text"
+                icon="el-icon-check"
+                class="text-success"
+                @click="handleMerchantPayAll(scope.row)"
+                v-hasPermi="['system:bill:edit']"
+              >
+                全部打款
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <!-- 按交票批次视图（保留并优化） -->
+      <div v-else>
+        <el-form
+          :model="deliveryRecordQueryParams"
+          ref="deliveryRecordQueryForm"
+          size="small"
+          :inline="true"
+          label-width="68px"
+        >
+          <el-form-item label="交票人" prop="nickName">
+            <el-select
+              v-model="deliveryRecordQueryParams.nickName"
+              placeholder="请选择交票人"
+              clearable
+              filterable
+              remote
+              :remote-method="searchDeliveryUsers"
+              :loading="deliveryUserLoading"
+              style="width: 180px"
+            >
+              <el-option
+                v-for="user in deliveryUserList"
+                :key="user.userId"
+                :label="user.nickName"
+                :value="user.nickName"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="商家名称" prop="customerName">
+            <el-input
+              v-model="deliveryRecordQueryParams.customerName"
+              placeholder="请输入商家名称"
+              clearable
+              style="width: 180px"
+              @keyup.enter.native="handleDeliveryRecordQuery"
+            />
+          </el-form-item>
+          <el-form-item label="状态" prop="status">
+            <el-select
+              v-model="deliveryRecordQueryParams.status"
+              placeholder="请选择状态"
+              clearable
               size="small"
+              style="width: 120px"
             >
-              {{
-                scope.row.statusName ||
-                (scope.row.status === 1 ? "有效" : "已取消")
-              }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="描述" align="center" prop="desc" />
-        <el-table-column label="操作" align="center" width="180">
-          <template slot-scope="scope">
+              <el-option label="待打款" value="1" />
+              <el-option label="已结算" value="2" />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
             <el-button
+              type="primary"
+              icon="el-icon-search"
               size="mini"
-              type="text"
-              icon="el-icon-view"
-              @click="viewDeliveryDetails(scope.row)"
-              v-hasPermi="['system:bill:view']"
+              @click="handleDeliveryRecordQuery"
             >
-              查看详情
+              搜索
             </el-button>
             <el-button
-              v-if="scope.row.status !== 0 && scope.row.status !== 2"
+              icon="el-icon-refresh"
               size="mini"
-              type="text"
-              icon="el-icon-refresh-left"
-              @click="handleCancelDeliveryRecord(scope.row)"
-              v-hasPermi="['system:bill:edit']"
+              @click="resetDeliveryRecordQuery"
             >
-              取消交票
+              重置
             </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+          </el-form-item>
+        </el-form>
 
-      <pagination
-        v-show="deliveryRecordTotal > 0"
-        :total="deliveryRecordTotal"
-        :page.sync="deliveryRecordQueryParams.pageNum"
-        :limit.sync="deliveryRecordQueryParams.pageSize"
-        @pagination="getDeliveryRecords"
-      />
+        <el-table
+          v-loading="deliveryRecordLoading"
+          :data="deliveryRecordList"
+          border
+          stripe
+          size="small"
+          max-height="500"
+          @selection-change="handleDeliveryRecordSelectionChange"
+        >
+          <el-table-column type="selection" width="48" align="center" />
+          <el-table-column label="交票id" align="center" prop="id" width="80" />
+          <el-table-column label="交票人" align="center" prop="operatorName" width="100" />
+          <el-table-column label="交票时间" align="center" prop="createTime" width="160">
+            <template slot-scope="scope">
+              <span>{{ parseTime(scope.row.createTime) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="票据数量" align="center" prop="receiptCount" width="90" />
+          <el-table-column label="总金额" align="center" prop="totalAmount" width="105" />
+          <el-table-column label="已结算票据" align="center" prop="settledCount" width="95" />
+          <el-table-column label="已结算金额" align="center" prop="settledAmount" width="105" />
+          <el-table-column label="状态" align="center" width="85">
+            <template slot-scope="scope">
+              <el-tag
+                :type="scope.row.status === 1 ? 'warning' : 'success'"
+                size="small"
+              >
+                {{ scope.row.status === 1 ? "待打款" : "已结算" }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="备注" align="center" prop="remark" min-width="140" show-overflow-tooltip />
+          <el-table-column label="涉及商家" align="center" prop="desc" min-width="180" show-overflow-tooltip />
+          <el-table-column label="操作" align="center" width="175" fixed="right">
+            <template slot-scope="scope">
+              <el-button
+                size="mini"
+                type="text"
+                icon="el-icon-view"
+                @click="viewDeliveryDetails(scope.row)"
+              >
+                查看详情
+              </el-button>
+              <el-button
+                v-if="scope.row.status !== 0 && scope.row.status !== 2"
+                size="mini"
+                type="text"
+                icon="el-icon-refresh-left"
+                class="op-btn-cancel-deliver"
+                @click="handleCancelDeliveryRecord(scope.row)"
+                v-hasPermi="['system:bill:edit']"
+              >
+                取消交票
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <pagination
+          v-show="deliveryRecordTotal > 0"
+          :total="deliveryRecordTotal"
+          :page.sync="deliveryRecordQueryParams.pageNum"
+          :limit.sync="deliveryRecordQueryParams.pageSize"
+          @pagination="getDeliveryRecords"
+        />
+      </div>
 
       <div slot="footer" class="dialog-footer">
         <el-button @click="deliveryRecordOpen = false">关 闭</el-button>
@@ -1262,8 +1643,12 @@ import {
   statisticsBill,
   deliverGroup,
   deliverList,
+  deliverMerchantSummary,
   batchDeliver,
+  cancelDeliver,
+  cancelDeliverRecord,
   batchSettle,
+  quickPayBill,
 } from "@/api/system/bill";
 import { listUser } from "@/api/system/user";
 import { listCustomer } from "@/api/system/customer";
@@ -1380,9 +1765,39 @@ export default {
       userLoading: false,
       customerLoading: false,
 
+      // 交票确认弹窗（批量/单笔通用）
+      deliverDialogOpen: false,
+      deliverDialogTitle: "确认交票",
+      deliverSubmitting: false,
+      deliverTargetRows: [],
+      deliverSkippedCount: 0,
+      deliverForm: {
+        outTicketTime: "",
+        remark: "",
+      },
+
       // 交票记录相关
       deliveryRecordOpen: false,
       deliveryRecordTitle: "交票记录",
+      deliveryViewMode: "merchant",
+      merchantDeliveryLoading: false,
+      merchantDeliveryList: [],
+      merchantDeliverySummary: {
+        merchantCount: 0,
+        pendingMerchantCount: 0,
+        totalDeliverTimes: 0,
+        unpaidBillCount: 0,
+        unpaidTicketCount: 0,
+        unpaidAmount: 0,
+        paidTicketCount: 0,
+        paidAmount: 0,
+      },
+      merchantDeliveryQuery: {
+        customerName: "",
+        nickName: "",
+        status: null,
+        sortMode: "unpaidAmount_desc",
+      },
       deliveryRecordLoading: false,
       deliveryRecordList: [],
       deliveryRecordTotal: 0,
@@ -1425,6 +1840,35 @@ export default {
   computed: {
     editingRowCount() {
       return this.billList.filter((row) => row._editing).length;
+    },
+    deliverPreview() {
+      const rows = this.deliverTargetRows || [];
+      let ticketCount = 0;
+      let totalAmount = 0;
+      const names = [];
+      const seen = new Set();
+      rows.forEach((r) => {
+        ticketCount += Number(r.ticketCount || 0);
+        totalAmount += Number(r.amount || 0);
+        const name = r.customerName || "";
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          names.push(name);
+        }
+      });
+      return {
+        billCount: rows.length,
+        ticketCount,
+        totalAmount: totalAmount.toFixed(2),
+        customerNames: names,
+      };
+    },
+    deliverCustomerSummaryText() {
+      const names = this.deliverPreview.customerNames || [];
+      if (names.length <= 5) {
+        return names.join("、");
+      }
+      return names.slice(0, 5).join("、") + ` 等 ${names.length} 家`;
     },
   },
   created() {
@@ -2344,53 +2788,80 @@ export default {
     },
     /** 销账按钮操作 */
     /**
-     * 交票操作
+     * 打开交票确认弹窗（单笔/批量共用）
+     */
+    openDeliverDialog(rows, titleText) {
+      const validRows = (rows || []).filter((r) => r && !r._isNew && r.id);
+      const pendingRows = validRows.filter((r) => r.status === 0);
+      if (pendingRows.length === 0) {
+        this.$modal.msgWarning("所选票据均已交票或已结算，请选择“未交票”状态的票据");
+        return;
+      }
+      this.deliverTargetRows = pendingRows;
+      this.deliverSkippedCount = validRows.length - pendingRows.length;
+      this.deliverDialogTitle = titleText || (pendingRows.length === 1 ? "确认交票" : "批量交票确认");
+      this.deliverForm = {
+        outTicketTime: this.getToday(),
+        remark: "",
+      };
+      this.deliverDialogOpen = true;
+    },
+    resetDeliverDialog() {
+      this.deliverTargetRows = [];
+      this.deliverSkippedCount = 0;
+      this.deliverSubmitting = false;
+      this.deliverForm = {
+        outTicketTime: "",
+        remark: "",
+      };
+    },
+    confirmDeliverSubmit() {
+      if (!this.deliverTargetRows || this.deliverTargetRows.length === 0 || this.deliverSubmitting) {
+        return;
+      }
+      this.deliverSubmitting = true;
+      const payload = {
+        ids: this.deliverTargetRows.map((r) => r.id),
+        outTicketTime: this.deliverForm.outTicketTime || this.getToday(),
+        remark: (this.deliverForm.remark || "").trim(),
+      };
+      const ticketCount = this.deliverPreview.ticketCount;
+      const totalAmount = this.deliverPreview.totalAmount;
+      batchDeliver(payload)
+        .then((res) => {
+          this.deliverDialogOpen = false;
+          this.$modal.msgSuccess(`交票成功（共 ${ticketCount} 票，¥${totalAmount}）`);
+          this.getList();
+          if (this.deliveryRecordOpen) {
+            this.refreshDeliveryViews();
+          }
+        })
+        .finally(() => {
+          this.deliverSubmitting = false;
+        });
+    },
+    /**
+     * 行内单笔交票操作（生成交票记录，刷新后切换为“取消交票”）
      */
     handleDelivery(row) {
-      const id = row.id || this.ids[0];
-      const actionText = "交票";
-
-      this.$modal
-        .confirm(`是否确认对收据单编号为"${id}"的数据项进行${actionText}？`)
-        .then(() => {
-          const updateData = {
-            id: id,
-            status: 1, // 未交票 -> 已交票
-          };
-          return updateBill(updateData);
-        })
-        .then(() => {
-          this.getList();
-          this.$modal.msgSuccess(`${actionText}成功`);
-        })
-        .catch(() => {});
+      if (!row || !row.id) {
+        return;
+      }
+      this.openDeliverDialog([row], "确认交票");
     },
 
     /**
-     * 批量交票操作
+     * 批量交票操作（弹窗提示总票数、总金额并支持填写备注）
      */
     handleBatchDelivery() {
       if (this.ids.length === 0) {
         this.$modal.msgError("请选择要交票的票据");
         return;
       }
-
-      this.$modal
-        .confirm(`是否确认将选中的${this.ids.length}张票据进行交票？`)
-        .then(() => {
-          const updateData = {
-            ids: this.ids,
-            status: 1, // 设置状态为已交票
-          };
-
-          // 调用批量更新状态的API
-          return batchDeliver(updateData);
-        })
-        .then(() => {
-          this.getList();
-          this.$modal.msgSuccess("批量交票成功");
-        })
-        .catch(() => {});
+      const selectedRows = this.billList.filter(
+        (r) => !r._isNew && r.id && this.ids.includes(r.id)
+      );
+      this.openDeliverDialog(selectedRows, "批量交票确认");
     },
 
     /**
@@ -2398,9 +2869,118 @@ export default {
      */
     viewDeliveryRecords() {
       this.deliveryRecordOpen = true;
-      this.title = "交票记录";
+      this.deliveryRecordTitle = "交票记录";
       this.resetRouteDeliveryDetail();
-      this.getDeliveryRecords();
+      this.refreshDeliveryViews();
+    },
+    handleDeliveryViewChange() {
+      this.refreshDeliveryViews();
+    },
+    refreshDeliveryViews() {
+      if (this.deliveryViewMode === "merchant") {
+        this.getMerchantDeliveryRecords();
+      } else {
+        this.getDeliveryRecords();
+      }
+    },
+    getMerchantDeliveryRecords() {
+      this.merchantDeliveryLoading = true;
+      deliverMerchantSummary(this.merchantDeliveryQuery)
+        .then((response) => {
+          const data = (response && response.data) || {};
+          this.merchantDeliveryList = data.rows || [];
+          this.merchantDeliverySummary = data.summary || {
+            merchantCount: 0,
+            pendingMerchantCount: 0,
+            totalDeliverTimes: 0,
+            unpaidBillCount: 0,
+            unpaidTicketCount: 0,
+            unpaidAmount: 0,
+            paidTicketCount: 0,
+            paidAmount: 0,
+          };
+        })
+        .catch((error) => {
+          console.error("获取商家交票汇总失败:", error);
+          this.$modal.msgError("获取商家交票汇总失败");
+        })
+        .finally(() => {
+          this.merchantDeliveryLoading = false;
+        });
+    },
+    resetMerchantDeliveryQuery() {
+      this.merchantDeliveryQuery = {
+        customerName: "",
+        nickName: "",
+        status: null,
+        sortMode: "unpaidAmount_desc",
+      };
+      this.getMerchantDeliveryRecords();
+    },
+    toggleMerchantExpand(row) {
+      if (this.$refs.merchantDeliveryTable) {
+        this.$refs.merchantDeliveryTable.toggleRowExpansion(row);
+      }
+    },
+    viewMerchantBatchDetail(merchantRow, batch) {
+      this.resetRouteDeliveryDetail();
+      this.routeDeliveryCustomerId = String(merchantRow.customerId);
+      this.routeDeliveryCustomerName = merchantRow.customerName || "";
+      this.routeDeliveryOutTicketTime = batch.recordDate || "";
+      this.deliveryDetailQueryParams.deliveryRecordId = batch.recordId;
+      this.getDeliveryDetails(batch.recordId);
+    },
+    handleMerchantQuickPay(customerName, billIds, ticketCount, amount) {
+      if (!billIds || billIds.length === 0) {
+        return;
+      }
+      this.$modal
+        .confirm(
+          `是否确认【${customerName}】的 ${ticketCount} 票（¥${this.formatMoney(amount)}）已打款？`
+        )
+        .then(() => {
+          return quickPayBill({ ids: billIds, paidTime: this.getToday() });
+        })
+        .then(() => {
+          this.$modal.msgSuccess("已确认打款");
+          this.getList();
+          this.getMerchantDeliveryRecords();
+        })
+        .catch(() => {});
+    },
+    handleMerchantPayAll(merchantRow) {
+      const billIds = [];
+      (merchantRow.batches || []).forEach((b) => {
+        (b.unpaidBillIds || []).forEach((id) => billIds.push(id));
+      });
+      this.handleMerchantQuickPay(
+        merchantRow.customerName,
+        billIds,
+        merchantRow.unpaidTicketCount,
+        merchantRow.unpaidAmount
+      );
+    },
+    handleCancelMerchantBills(customerName, billIds, ticketCount, amount) {
+      if (!billIds || billIds.length === 0) {
+        return;
+      }
+      this.$modal
+        .confirm(
+          `是否确认取消【${customerName}】这批 ${ticketCount} 票（¥${this.formatMoney(amount)}）的交票？取消后将恢复为“未交票”。`
+        )
+        .then(() => {
+          return cancelDeliver({ ids: billIds });
+        })
+        .then(() => {
+          this.$modal.msgSuccess("取消交票成功");
+          this.getList();
+          this.getMerchantDeliveryRecords();
+        })
+        .catch(() => {});
+    },
+    formatMoney(val) {
+      const n = Number(val || 0);
+      return Number.isNaN(n) ? "0.00" : n.toFixed(2);
     },
 
     /**
@@ -2547,6 +3127,9 @@ export default {
         })
         .then(() => {
           this.getList();
+          if (this.deliveryRecordOpen) {
+            this.refreshDeliveryViews();
+          }
           this.getDeliveryDetails(
             this.deliveryDetailQueryParams.deliveryRecordId
           );
@@ -2584,6 +3167,9 @@ export default {
         })
         .then(() => {
           this.getList();
+          if (this.deliveryRecordOpen) {
+            this.refreshDeliveryViews();
+          }
           this.getDeliveryDetails(
             this.deliveryDetailQueryParams.deliveryRecordId
           );
@@ -2592,24 +3178,20 @@ export default {
         .catch(() => {});
     },
     /**
-     * 取消交票记录
+     * 取消交票记录（批次）
      */
     handleCancelDeliveryRecord(row) {
       this.$modal
         .confirm(
-          `是否确认取消交票记录 "${row.deliveryNo}"？这将使相关票据状态变为未交票。`
+          `是否确认取消交票批次 #${row.id}？该批次下未结算的票据将恢复为“未交票”。`
         )
         .then(() => {
-          // 调用API取消交票记录
-          const updateData = {
-            id: row.id,
-            status: 0, // 设置为已取消状态
-          };
-          return updateBill(updateData);
+          return cancelDeliverRecord(row.id);
         })
-        .then(() => {
+        .then((res) => {
+          this.$modal.msgSuccess((res && res.msg) || "取消交票成功");
+          this.getList();
           this.getDeliveryRecords();
-          this.$modal.msgSuccess("取消交票成功");
         })
         .catch(() => {});
     },
@@ -2638,24 +3220,27 @@ export default {
     },
 
     /**
-     * 取消交票操作
+     * 取消交票操作（同步更新/清理对应交票记录）
      */
     handleCancelDelivery(row) {
       const id = row.id || this.ids[0];
-      const actionText = "取消交票";
+      const ticketCount = row.ticketCount || 1;
+      const amount = this.formatMoney(row.amount);
+      const name = row.customerName ? `【${row.customerName}】` : "";
 
       this.$modal
-        .confirm(`是否确认对收据单编号为"${id}"的数据项进行${actionText}？`)
+        .confirm(
+          `是否确认取消${name}这笔交票（${ticketCount} 票，¥${amount}）？取消后将恢复为“未交票”状态。`
+        )
         .then(() => {
-          const updateData = {
-            id: id,
-            status: 0, // 已交票 -> 未交票
-          };
-          return updateBill(updateData);
+          return cancelDeliver({ ids: [id] });
         })
         .then(() => {
           this.getList();
-          this.$modal.msgSuccess(`${actionText}成功`);
+          if (this.deliveryRecordOpen) {
+            this.refreshDeliveryViews();
+          }
+          this.$modal.msgSuccess("取消交票成功");
         })
         .catch(() => {});
     },
@@ -3120,5 +3705,185 @@ export default {
 
 .bill-main-tabs ::v-deep .el-tabs__header {
   margin-bottom: 10px;
+}
+
+.op-btn-deliver {
+  color: #e6a23c;
+  font-weight: 500;
+}
+
+.op-btn-deliver:hover {
+  color: #cf9236;
+}
+
+.op-btn-cancel-deliver {
+  color: #f56c6c;
+}
+
+.op-btn-cancel-deliver:hover {
+  color: #dd6161;
+}
+
+.deliver-summary-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  padding: 14px 12px;
+}
+
+.deliver-summary-item {
+  text-align: center;
+  flex: 1;
+}
+
+.deliver-summary-label {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 6px;
+}
+
+.deliver-summary-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: #303133;
+}
+
+.deliver-summary-value.is-primary {
+  color: #409eff;
+}
+
+.deliver-summary-value.is-amount {
+  color: #f56c6c;
+}
+
+.deliver-summary-divider {
+  width: 1px;
+  height: 36px;
+  background: #dcdfe6;
+}
+
+.deliver-customers-line {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.5;
+  padding: 0 4px;
+}
+
+.deliver-customers-label {
+  color: #909399;
+}
+
+.delivery-view-tabs ::v-deep .el-tabs__header {
+  margin-bottom: 12px;
+}
+
+.deliver-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.deliver-kpi-card {
+  background: #f8f9fb;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 12px 16px;
+}
+
+.deliver-kpi-card.is-highlight {
+  background: #fef0f0;
+  border-color: #fde2e2;
+}
+
+.deliver-kpi-label {
+  font-size: 12px;
+  color: #606266;
+  margin-bottom: 6px;
+}
+
+.deliver-kpi-val {
+  font-size: 20px;
+  font-weight: 700;
+  color: #303133;
+}
+
+.deliver-kpi-val.is-orange,
+.is-orange {
+  color: #e6a23c;
+}
+
+.deliver-kpi-val.is-danger {
+  color: #f56c6c;
+}
+
+.deliver-kpi-val.is-success {
+  color: #67c23a;
+}
+
+.deliver-kpi-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: #909399;
+}
+
+.delivery-filter-form {
+  margin-bottom: 4px;
+}
+
+.merchant-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.merchant-name-main {
+  font-weight: 600;
+  color: #303133;
+}
+
+.merchant-region-sub {
+  font-size: 11px;
+  color: #909399;
+}
+
+.merchant-expand-wrap {
+  padding: 10px 16px;
+  background: #fafbfc;
+}
+
+.merchant-expand-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #606266;
+  margin-bottom: 8px;
+}
+
+.text-danger-bold {
+  color: #f56c6c;
+  font-weight: 600;
+}
+
+.text-orange-bold {
+  color: #e6a23c;
+  font-weight: 600;
+}
+
+.text-success {
+  color: #67c23a;
+}
+
+.text-muted {
+  color: #c0c4cc;
+}
+
+@media (max-width: 1100px) {
+  .deliver-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

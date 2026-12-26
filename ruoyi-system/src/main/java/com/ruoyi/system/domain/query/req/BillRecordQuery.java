@@ -34,6 +34,19 @@ public class BillRecordQuery extends PageQuery {
      */
     private Boolean isAsc;
 
+    /**
+     * 商家汇总排序模式: unpaidAmount_desc / unpaidAmount_asc / totalAmount_desc / time_asc / time_desc / deliverCount_desc
+     */
+    private String sortMode;
+
+    public String getSortMode() {
+        return sortMode;
+    }
+
+    public void setSortMode(String sortMode) {
+        this.sortMode = sortMode;
+    }
+
     public Integer getStatus() {
         return status;
     }

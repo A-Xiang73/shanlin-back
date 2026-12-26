@@ -16,6 +16,9 @@ public class IdsReq {
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate paidTime;
 
+    /** 可选交票备注 */
+    private String remark;
+
     public List<Long> getIds() {
         return ids;
     }
@@ -38,5 +41,13 @@ public class IdsReq {
 
     public void setPaidTime(LocalDate paidTime) {
         this.paidTime = paidTime;
+    }
+
+    public String getRemark() {
+        return remark;
+    }
+
+    public void setRemark(String remark) {
+        this.remark = remark;
     }
 }

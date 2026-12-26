@@ -85,6 +85,29 @@ export function batchDeliver(data) {
   })
 }
 
+export function cancelDeliver(data) {
+  return request({
+    url: '/system/bill/cancelDeliver',
+    method: 'post',
+    data: data
+  })
+}
+
+export function cancelDeliverRecord(recordId) {
+  return request({
+    url: '/system/bill/cancelDeliverRecord/' + recordId,
+    method: 'post'
+  })
+}
+
+export function deliverMerchantSummary(data) {
+  return request({
+    url: '/system/bill/deliverMerchantSummary',
+    method: 'post',
+    data: data
+  })
+}
+
 
 export function batchSettle(data) {
   return request({

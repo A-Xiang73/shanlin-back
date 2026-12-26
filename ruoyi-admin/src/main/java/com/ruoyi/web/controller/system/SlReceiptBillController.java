@@ -12,6 +12,7 @@ import com.ruoyi.system.domain.query.req.BillRecordQuery;
 import com.ruoyi.system.domain.query.req.BillSettledReq;
 import com.ruoyi.system.domain.query.req.IdsReq;
 import com.ruoyi.system.domain.vo.BillGroupVo;
+import com.ruoyi.system.domain.vo.DeliverMerchantSummaryVo;
 import com.ruoyi.system.domain.vo.MerchantMonthlyTicketOverviewVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillStatisticsVo;
 import com.ruoyi.system.domain.vo.SlReceiptBillVo;
@@ -130,6 +131,36 @@ public class SlReceiptBillController extends BaseController {
     @PostMapping("/batchDeliver")
     public AjaxResult batchDeliver(@RequestBody IdsReq req) {
         return slReceiptBillService.batchDeliver(req);
+    }
+
+    /**
+     * 取消交票功能（支持单笔或批量取消未结算的已交票票据，并同步更新交票记录）
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:edit')")
+    @Log(title = "取消交票", businessType = BusinessType.UPDATE)
+    @PostMapping("/cancelDeliver")
+    public AjaxResult cancelDeliver(@RequestBody IdsReq req) {
+        return slReceiptBillService.cancelDeliver(req);
+    }
+
+    /**
+     * 取消整条交票批次记录（仅恢复未结算票据）
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:edit')")
+    @Log(title = "取消交票批次", businessType = BusinessType.UPDATE)
+    @PostMapping("/cancelDeliverRecord/{recordId}")
+    public AjaxResult cancelDeliverRecord(@PathVariable Long recordId) {
+        return slReceiptBillService.cancelDeliverRecord(recordId);
+    }
+
+    /**
+     * 交票记录按商家维度汇总
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:deliver:list')")
+    @PostMapping("/deliverMerchantSummary")
+    public AjaxResult deliverMerchantSummary(@RequestBody(required = false) BillRecordQuery query) {
+        DeliverMerchantSummaryVo vo = slReceiptBillService.deliverMerchantSummary(query);
+        return success(vo);
     }
 
     /**
