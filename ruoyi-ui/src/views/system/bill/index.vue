@@ -681,7 +681,13 @@
     </div>
 
     <!-- 添加或修改收据单对话框 -->
-    <el-dialog :title="title" :visible.sync="open" width="500px" append-to-body>
+    <el-dialog
+      :title="title"
+      :visible.sync="open"
+      width="500px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
       <el-form ref="form" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="日期" prop="date">
           <el-date-picker
@@ -816,6 +822,9 @@
       :visible.sync="batchOpen"
       width="92%"
       append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      :before-close="handleBatchBeforeClose"
       @close="resetBatchForm"
     >
       <el-alert
@@ -967,7 +976,7 @@
         </el-button>
       </div>
       <div slot="footer" class="dialog-footer">
-        <el-button @click="batchOpen = false">取 消</el-button>
+        <el-button @click="handleCancelBatch">取 消</el-button>
         <el-button
           type="primary"
           :loading="batchSubmitting"
@@ -984,6 +993,7 @@
       :visible.sync="deliverDialogOpen"
       width="540px"
       append-to-body
+      :close-on-click-modal="false"
       @close="resetDeliverDialog"
     >
       <el-alert
@@ -2597,6 +2607,39 @@ export default {
         return;
       }
       this.batchRows.splice(index, 1);
+    },
+    hasUnsavedBatchData() {
+      return (this.batchRows || []).some((row) =>
+        Boolean(
+          row.customerId ||
+            row.invoiceUserId ||
+            (row.amount !== null && row.amount !== undefined && `${row.amount}`.trim() !== "") ||
+            (row.remark && `${row.remark}`.trim() !== "") ||
+            (Array.isArray(row.regionCode)
+              ? row.regionCode.length > 0
+              : Boolean(row.regionCode))
+        )
+      );
+    },
+    handleBatchBeforeClose(done) {
+      if (this.batchSubmitting) {
+        return;
+      }
+      if (!this.hasUnsavedBatchData()) {
+        done();
+        return;
+      }
+      this.$modal
+        .confirm("当前还有未保存的票据录入内容，确认关闭并放弃吗？")
+        .then(() => {
+          done();
+        })
+        .catch(() => {});
+    },
+    handleCancelBatch() {
+      this.handleBatchBeforeClose(() => {
+        this.batchOpen = false;
+      });
     },
     resetBatchForm() {
       this.batchRows = [];

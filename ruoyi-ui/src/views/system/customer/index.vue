@@ -208,7 +208,13 @@
     />
 
     <!-- 添加或修改顾客对话框 -->
-    <el-dialog :title="title" :visible.sync="open" width="500px" append-to-body>
+    <el-dialog
+      :title="title"
+      :visible.sync="open"
+      width="500px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
       <el-form ref="form" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="顾客名称" prop="name">
           <el-input
@@ -292,6 +298,9 @@
       width="92%"
       top="5vh"
       append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      :before-close="handleBatchBeforeClose"
       @close="resetBatchForm"
     >
       <div class="batch-toolbar">
@@ -466,7 +475,7 @@
       </div>
 
       <div slot="footer" class="dialog-footer">
-        <el-button @click="batchOpen = false">取 消</el-button>
+        <el-button @click="handleCancelBatch">取 消</el-button>
         <el-button
           type="primary"
           :loading="batchSubmitting"
@@ -762,6 +771,41 @@ export default {
         return val[val.length - 1];
       }
       return val || null;
+    },
+    hasUnsavedBatchData() {
+      return (this.batchRows || []).some((row) =>
+        Boolean(
+          (row.name && row.name.trim()) ||
+            (row.phone && row.phone.trim()) ||
+            (row.address && row.address.trim()) ||
+            (row.payWayAddress && row.payWayAddress.trim()) ||
+            (row.remark && row.remark.trim()) ||
+            row.responsibleUserId ||
+            (Array.isArray(row.regionCode)
+              ? row.regionCode.length > 0
+              : Boolean(row.regionCode))
+        )
+      );
+    },
+    handleBatchBeforeClose(done) {
+      if (this.batchSubmitting) {
+        return;
+      }
+      if (!this.hasUnsavedBatchData()) {
+        done();
+        return;
+      }
+      this.$modal
+        .confirm("当前还有未保存的商家录入内容，确认关闭并放弃吗？")
+        .then(() => {
+          done();
+        })
+        .catch(() => {});
+    },
+    handleCancelBatch() {
+      this.handleBatchBeforeClose(() => {
+        this.batchOpen = false;
+      });
     },
     resetBatchForm() {
       this.batchRows = [];
