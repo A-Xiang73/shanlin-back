@@ -1460,8 +1460,19 @@
           </el-table-column>
           <el-table-column label="备注" align="center" prop="remark" min-width="140" show-overflow-tooltip />
           <el-table-column label="涉及商家" align="center" prop="desc" min-width="180" show-overflow-tooltip />
-          <el-table-column label="操作" align="center" width="175" fixed="right">
+          <el-table-column label="操作" align="center" width="245" fixed="right">
             <template slot-scope="scope">
+              <el-button
+                v-if="scope.row.status === 1"
+                size="mini"
+                type="text"
+                icon="el-icon-circle-check"
+                style="color: #67c23a"
+                @click="handleSettleDeliveryRecord(scope.row)"
+                v-hasPermi="['system:bill:batchSettle']"
+              >
+                全部结算
+              </el-button>
               <el-button
                 size="mini"
                 type="text"
@@ -3239,9 +3250,65 @@ export default {
         .then((res) => {
           this.$modal.msgSuccess((res && res.msg) || "取消交票成功");
           this.getList();
-          this.getDeliveryRecords();
+          this.refreshDeliveryViews();
         })
         .catch(() => {});
+    },
+
+    /**
+     * 交票批次整批全部结算（无需进入详情页）
+     */
+    handleSettleDeliveryRecord(row) {
+      this.deliveryRecordLoading = true;
+      deliverGroup(row.id)
+        .then((response) => {
+          const groups = response.data || [];
+          const unsettledBills = [];
+          groups.forEach((group) => {
+            (group.receiptBillVos || []).forEach((bill) => {
+              if (Number(bill.status) !== 2) {
+                unsettledBills.push(bill);
+              }
+            });
+          });
+          this.deliveryRecordLoading = false;
+          if (unsettledBills.length === 0) {
+            this.$modal.msgWarning("该交票批次下的票据已全部结算");
+            this.refreshDeliveryViews();
+            return;
+          }
+          const ids = unsettledBills.map((b) => b.id);
+          const ticketTotal = unsettledBills.reduce(
+            (sum, b) => sum + Number(b.ticketCount || 1),
+            0
+          );
+          const amountTotal = unsettledBills.reduce(
+            (sum, b) => sum + Number(b.amount || 0),
+            0
+          );
+          return this.$modal
+            .confirm(
+              `确认将交票批次 #${row.id} 剩余未结算的 ${unsettledBills.length} 笔（共 ${ticketTotal} 张票，金额 ¥${amountTotal.toFixed(2)}）全部结算？`
+            )
+            .then(() => {
+              this.deliveryRecordLoading = true;
+              return batchSettle({
+                recordId: row.id,
+                ids,
+              });
+            })
+            .then(() => {
+              this.$modal.msgSuccess(`批次 #${row.id} 全部结算成功`);
+              this.getList();
+              this.refreshDeliveryViews();
+            })
+            .finally(() => {
+              this.deliveryRecordLoading = false;
+            });
+        })
+        .catch(() => {
+          this.deliveryRecordLoading = false;
+        });
     },
 
     /**
