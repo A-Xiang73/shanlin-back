@@ -77,6 +77,8 @@ public interface SlReceiptBillMapper
 
     void updateSettledStatus(@Param("idsSets") Set<Long> idsSets, @Param("statusCode") int statusCode, @Param("paidTime") LocalDate paidTime);
 
+    int cancelSettledStatus(@Param("idsSets") Set<Long> idsSets, @Param("statusCode") int statusCode, @Param("updateBy") String updateBy);
+
     int resetToUnsettled(@Param("idsSets") Set<Long> idsSets, @Param("updateBy") String updateBy);
 
     void updateBatch(@Param("list") List<SlReceiptBill> slReceiptBills);

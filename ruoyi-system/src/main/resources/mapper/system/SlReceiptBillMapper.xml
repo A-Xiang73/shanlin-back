@@ -192,6 +192,18 @@
             #{id}
         </foreach>
     </update>
+    <update id="cancelSettledStatus">
+        update sl_receipt_bill
+        set status = #{statusCode},
+            paid_time = NULL,
+            paid_amount = 0,
+            update_by = #{updateBy},
+            update_time = NOW()
+        where id in
+        <foreach item="id" collection="idsSets" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </update>
     <update id="resetToUnsettled">
         update sl_receipt_bill
         set status = 0,

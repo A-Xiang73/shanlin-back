@@ -229,6 +229,16 @@ public class SlReceiptBillController extends BaseController {
     }
 
     /**
+     * 取消确认已打款（将已打款票据恢复为已交票·待打款状态，并同步交票记录状态）
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:batchSettle')")
+    @Log(title = "取消确认打款", businessType = BusinessType.UPDATE)
+    @PostMapping("/cancelPay")
+    public AjaxResult cancelPay(@RequestBody IdsReq req) {
+        return slReceiptBillService.cancelPay(req);
+    }
+
+    /**
      * 导出商家月度票据总览 Excel
      */
     @PreAuthorize("@ss.hasPermi('system:bill:export')")

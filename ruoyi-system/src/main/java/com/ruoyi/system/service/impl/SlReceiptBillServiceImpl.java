@@ -761,6 +761,46 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
     }
 
     @Override
+    @Transactional(rollbackFor = {Exception.class, RuntimeException.class})
+    public AjaxResult cancelPay(IdsReq req) {
+        if (req == null || CollectionUtils.isEmpty(req.getIds())) {
+            return AjaxResult.error("请选择需要取消确认打款的票据");
+        }
+        List<SlReceiptBill> bills = slReceiptBillMapper.selectBatchByIds(req.getIds());
+        if (CollectionUtils.isEmpty(bills)) {
+            return AjaxResult.error("未找到对应的票据记录");
+        }
+        Set<Long> targetIds = bills.stream()
+                .filter(b -> Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()))
+                .map(SlReceiptBill::getId)
+                .collect(Collectors.toSet());
+        if (targetIds.isEmpty()) {
+            return AjaxResult.error("所选票据均未打款，无需取消");
+        }
+        slReceiptBillMapper.cancelSettledStatus(targetIds, BillStatus.SETTLING.getCode(), SecurityUtils.getUsername());
+
+        // 同步将包含这些票据的已结算交票记录恢复为待打款状态
+        BillRecordQueryParam recordParam = new BillRecordQueryParam();
+        recordParam.setStatusSet(Sets.newHashSet(BillStatus.SETTLED.getCode()));
+        List<SlReceiptSubmissionRecord> settledRecords = slReceiptSubmissionRecordMapper.listParams(recordParam, null);
+        if (CollectionUtils.isNotEmpty(settledRecords)) {
+            for (SlReceiptSubmissionRecord record : settledRecords) {
+                List<Long> recordBillIds = parseReceiptIds(record.getReceiptIds());
+                if (CollectionUtils.isEmpty(recordBillIds)) {
+                    continue;
+                }
+                boolean touched = recordBillIds.stream().anyMatch(targetIds::contains);
+                if (!touched) {
+                    continue;
+                }
+                record.setStatus(BillStatus.SETTLING.getCode());
+                slReceiptSubmissionRecordMapper.updateSlReceiptSubmissionRecord(record);
+            }
+        }
+        return AjaxResult.success("已取消确认打款 " + targetIds.size() + " 笔票据，已恢复为待打款状态");
+    }
+
+    @Override
     public MerchantMonthlyTicketOverviewVo merchantMonthlyOverview(String customerName, String regionCode,
                                                                    String monthRange, String statusFilter,
                                                                    boolean onlyUnsettled) {

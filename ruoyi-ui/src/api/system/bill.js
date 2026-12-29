@@ -141,3 +141,12 @@ export function quickPayBill(data) {
     data: data
   })
 }
+
+// 取消确认已打款
+export function cancelPayBill(data) {
+  return request({
+    url: '/system/bill/cancelPay',
+    method: 'post',
+    data: data
+  })
+}

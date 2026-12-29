@@ -379,6 +379,18 @@
             >
               一键确认已打款 ({{ formatShortMoney(activeCell.unpaidAmount) }})
             </el-button>
+            <el-button
+              v-if="paidBills.length > 0"
+              type="danger"
+              plain
+              size="mini"
+              icon="el-icon-refresh-left"
+              :loading="submitting"
+              v-hasPermi="['system:bill:batchSettle']"
+              @click="handleBatchCancelPayMonth"
+            >
+              一键取消打款 ({{ formatShortMoney(activeCell.paidAmount) }})
+            </el-button>
             <span
               v-if="unsubmittedBills.length === 0 && unpaidBills.length === 0"
               class="all-done-tip"
@@ -420,7 +432,7 @@
               备注：{{ bill.remark }}
             </div>
 
-            <div v-if="bill.status !== 2" class="bill-item-ops">
+            <div class="bill-item-ops">
               <el-button
                 v-if="bill.status === 0"
                 type="warning"
@@ -443,6 +455,18 @@
               >
                 确认已打款
               </el-button>
+              <el-button
+                v-if="bill.status === 2"
+                type="danger"
+                plain
+                size="mini"
+                icon="el-icon-refresh-left"
+                :loading="submitting"
+                v-hasPermi="['system:bill:batchSettle']"
+                @click="handleSingleCancelPay(bill)"
+              >
+                取消确认打款
+              </el-button>
             </div>
           </div>
         </div>
@@ -461,6 +485,7 @@ import {
   getMerchantMonthlyOverview,
   batchDeliver,
   quickPayBill,
+  cancelPayBill,
 } from "@/api/system/bill";
 
 export default {
@@ -542,6 +567,10 @@ export default {
     unpaidBills() {
       if (!this.activeCell || !this.activeCell.bills) return [];
       return this.activeCell.bills.filter((b) => b.status === 1);
+    },
+    paidBills() {
+      if (!this.activeCell || !this.activeCell.bills) return [];
+      return this.activeCell.bills.filter((b) => b.status === 2);
     },
     columnTotals() {
       const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -747,6 +776,38 @@ export default {
             return this.loadOverview();
           }
           this.$modal.msgError((res && res.msg) || "确认打款失败");
+        })
+        .finally(() => {
+          this.submitting = false;
+        });
+    },
+    handleSingleCancelPay(bill) {
+      const id = bill.id || bill.receiptId;
+      this.$modal
+        .confirm(`确认取消该笔 ${bill.ticketCount || 1} 张票（${this.formatMoney(bill.amount)}）的打款状态？取消后将恢复为「已交·待打款」。`)
+        .then(() => this.execCancelPay([id]))
+        .catch(() => {});
+    },
+    handleBatchCancelPayMonth() {
+      const ids = this.paidBills.map((b) => b.id || b.receiptId);
+      if (ids.length === 0) return;
+      this.$modal
+        .confirm(
+          `确认取消【${this.activeRow.customerName}】${this.formatMonthLabel(this.activeMonth)} 全部 ${this.activeCell.paidCount} 张已打款票据（${this.formatMoney(this.activeCell.paidAmount)}）的打款状态？取消后将恢复为「已交·待打款」。`
+        )
+        .then(() => this.execCancelPay(ids))
+        .catch(() => {});
+    },
+    execCancelPay(ids) {
+      this.submitting = true;
+      return cancelPayBill({ ids })
+        .then((res) => {
+          if (res && res.code === 200) {
+            this.$modal.msgSuccess((res && res.msg) || "已取消确认打款，恢复为待打款状态");
+            this.$emit("changed");
+            return this.loadOverview();
+          }
+          this.$modal.msgError((res && res.msg) || "取消确认打款失败");
         })
         .finally(() => {
           this.submitting = false;
