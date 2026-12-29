@@ -233,6 +233,64 @@
               </td>
             </tr>
           </tbody>
+          <tfoot v-if="rows.length > 0">
+            <tr class="matrix-total-row">
+              <td class="sticky-col-1 col-merchant tfoot-cell">
+                <div class="total-label">合计（共 {{ rows.length }} 家）</div>
+                <div class="merchant-meta">
+                  <span v-if="columnTotals.unsubmittedCount > 0" class="meta-danger">
+                    未交{{ columnTotals.unsubmittedCount }}
+                  </span>
+                  <span v-if="columnTotals.unpaidCount > 0" class="meta-warning">
+                    待付{{ columnTotals.unpaidCount }}
+                  </span>
+                  <span
+                    v-if="columnTotals.unsubmittedCount === 0 && columnTotals.unpaidCount === 0"
+                    class="meta-success"
+                  >
+                    已全部结清
+                  </span>
+                </div>
+              </td>
+              <td class="sticky-col-2 sticky-shadow col-summary tfoot-cell">
+                <template v-if="columnTotals.unsettledAmount <= 0 && columnTotals.unsettledCount <= 0">
+                  <span class="settled-pill">全部结清</span>
+                </template>
+                <template v-else>
+                  <div class="unsettled-amt">{{ formatMoney(columnTotals.unsettledAmount) }}</div>
+                  <div class="unsettled-cnt">{{ columnTotals.unsettledCount }} 张未结</div>
+                </template>
+              </td>
+              <td
+                v-for="ym in months"
+                :key="'total-' + ym"
+                class="col-month-cell tfoot-cell"
+              >
+                <template v-if="columnTotals.months[ym] && columnTotals.months[ym].totalCount > 0">
+                  <div
+                    class="total-cell-card"
+                    :title="getMonthTotalTooltip(columnTotals.months[ym])"
+                  >
+                    <div class="total-cell-top">
+                      <span class="total-cell-count">{{ columnTotals.months[ym].totalCount }}张</span>
+                      <span class="total-cell-amount">{{ formatMoney(columnTotals.months[ym].totalAmount) }}</span>
+                    </div>
+                    <div class="total-cell-bottom">
+                      <span class="total-cell-merchants">{{ columnTotals.months[ym].merchantCount }}家</span>
+                      <span
+                        v-if="columnTotals.months[ym].unsettledAmount > 0"
+                        class="total-cell-unsettled"
+                      >
+                        未结 {{ formatShortMoney(columnTotals.months[ym].unsettledAmount) }}
+                      </span>
+                      <span v-else class="total-cell-paid">已全结</span>
+                    </div>
+                  </div>
+                </template>
+                <span v-else class="cell-empty">—</span>
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>
@@ -485,6 +543,66 @@ export default {
       if (!this.activeCell || !this.activeCell.bills) return [];
       return this.activeCell.bills.filter((b) => b.status === 1);
     },
+    columnTotals() {
+      const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+      const result = {
+        unsettledAmount: 0,
+        unsettledCount: 0,
+        unsubmittedCount: 0,
+        unpaidCount: 0,
+        months: {},
+      };
+      (this.months || []).forEach((ym) => {
+        result.months[ym] = {
+          totalCount: 0,
+          totalAmount: 0,
+          unsubmittedCount: 0,
+          unsubmittedAmount: 0,
+          unpaidCount: 0,
+          unpaidAmount: 0,
+          paidCount: 0,
+          paidAmount: 0,
+          unsettledCount: 0,
+          unsettledAmount: 0,
+          merchantCount: 0,
+        };
+      });
+      (this.rows || []).forEach((row) => {
+        result.unsettledAmount += Number(row.unsettledAmount || 0);
+        result.unsettledCount += Number(row.unsettledCount || 0);
+        result.unsubmittedCount += Number(row.unsubmittedCount || 0);
+        result.unpaidCount += Number(row.unpaidCount || 0);
+        const monthMap = row.monthMap || {};
+        (this.months || []).forEach((ym) => {
+          const cell = monthMap[ym];
+          if (!cell) return;
+          const m = result.months[ym];
+          const tc = Number(cell.totalCount || 0);
+          m.totalCount += tc;
+          m.totalAmount += Number(cell.totalAmount || 0);
+          m.unsubmittedCount += Number(cell.unsubmittedCount || 0);
+          m.unsubmittedAmount += Number(cell.unsubmittedAmount || 0);
+          m.unpaidCount += Number(cell.unpaidCount || 0);
+          m.unpaidAmount += Number(cell.unpaidAmount || 0);
+          m.paidCount += Number(cell.paidCount || 0);
+          m.paidAmount += Number(cell.paidAmount || 0);
+          if (tc > 0) {
+            m.merchantCount += 1;
+          }
+        });
+      });
+      result.unsettledAmount = round2(result.unsettledAmount);
+      Object.keys(result.months).forEach((ym) => {
+        const m = result.months[ym];
+        m.totalAmount = round2(m.totalAmount);
+        m.unsubmittedAmount = round2(m.unsubmittedAmount);
+        m.unpaidAmount = round2(m.unpaidAmount);
+        m.paidAmount = round2(m.paidAmount);
+        m.unsettledCount = m.unsubmittedCount + m.unpaidCount;
+        m.unsettledAmount = round2(m.unsubmittedAmount + m.unpaidAmount);
+      });
+      return result;
+    },
   },
   created() {
     this.loadOverview();
@@ -710,6 +828,10 @@ export default {
       }
       return null;
     },
+    getMonthTotalTooltip(m) {
+      if (!m) return "";
+      return `合计 ${m.totalCount}张 / ${this.formatMoney(m.totalAmount)}（未交 ${m.unsubmittedCount}张/${this.formatShortMoney(m.unsubmittedAmount)}，待付 ${m.unpaidCount}张/${this.formatShortMoney(m.unpaidAmount)}，已结 ${m.paidCount}张/${this.formatShortMoney(m.paidAmount)}）`;
+    },
   },
 };
 </script>
@@ -905,6 +1027,84 @@ export default {
 .matrix-table thead th.sticky-col-1,
 .matrix-table thead th.sticky-col-2 {
   z-index: 25;
+}
+
+.matrix-table tfoot td.tfoot-cell {
+  position: sticky;
+  bottom: 0;
+  z-index: 12;
+  background: #f5f7fa;
+  border-top: 2px solid #dcdfe6;
+  border-bottom: none;
+  padding: 9px 8px;
+}
+
+.matrix-table tfoot td.sticky-col-1,
+.matrix-table tfoot td.sticky-col-2 {
+  z-index: 22;
+  background: #f5f7fa;
+}
+
+.total-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: #303133;
+}
+
+.meta-success {
+  color: #67c23a;
+}
+
+.total-cell-card {
+  border-radius: 6px;
+  padding: 6px 9px;
+  background: #ffffff;
+  border: 1px solid #dcdfe6;
+  text-align: left;
+}
+
+.total-cell-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.total-cell-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: #606266;
+}
+
+.total-cell-amount {
+  font-size: 13px;
+  font-weight: 700;
+  color: #303133;
+  font-variant-numeric: tabular-nums;
+}
+
+.total-cell-bottom {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.total-cell-merchants {
+  color: #909399;
+}
+
+.total-cell-unsettled {
+  color: #e6a23c;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.total-cell-paid {
+  color: #67c23a;
+  font-weight: 600;
 }
 
 .col-merchant {
