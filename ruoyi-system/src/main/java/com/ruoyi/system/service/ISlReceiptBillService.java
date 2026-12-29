@@ -107,6 +107,10 @@ public interface ISlReceiptBillService
 
     AjaxResult cancelPay(IdsReq req);
 
+    AjaxResult partialPay(IdsReq req);
+
+    AjaxResult updateRemark(IdsReq req);
+
     MerchantMonthlyTicketOverviewVo merchantMonthlyOverview(String customerName, String regionCode,
                                                             String monthRange, String statusFilter,
                                                             boolean onlyUnsettled);

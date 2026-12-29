@@ -425,9 +425,9 @@
                 </span>
                 <el-tag
                   size="mini"
-                  :type="bill.status === 0 ? 'danger' : bill.status === 1 ? 'warning' : 'success'"
+                  :type="bill.status === 0 ? 'danger' : bill.status === 1 ? (Number(bill.paidAmount || 0) > 0 ? '' : 'warning') : 'success'"
                 >
-                  {{ bill.status === 0 ? "未交票" : bill.status === 1 ? "已交·待打款" : "已打款" }}
+                  {{ bill.status === 0 ? "未交票" : bill.status === 1 ? (Number(bill.paidAmount || 0) > 0 ? "部分打款" : "已交·待打款") : "已打款" }}
                 </el-tag>
               </div>
               <span class="bill-item-date">{{ formatDateStr(bill.date) }}</span>
@@ -440,11 +440,39 @@
               <div>打款时间：<span>{{ bill.paidTime || "未打款" }}</span></div>
             </div>
 
+            <div
+              v-if="bill.status === 1 && Number(bill.paidAmount || 0) > 0"
+              class="bill-partial-bar"
+            >
+              <div class="bill-partial-nums">
+                <span>已打款：<b class="text-success">{{ formatMoney(bill.paidAmount) }}</b></span>
+                <span>剩余待付：<b class="text-danger">{{ formatMoney(getBillRemainingAmount(bill)) }}</b></span>
+              </div>
+              <el-progress
+                :percentage="getBillPaidPercent(bill)"
+                :stroke-width="6"
+                :show-text="false"
+                color="#409eff"
+              />
+            </div>
+
             <div v-if="bill.remark" class="bill-item-remark">
-              备注：{{ bill.remark }}
+              <div class="remark-title">备注记录：</div>
+              <div class="remark-body">{{ bill.remark }}</div>
             </div>
 
             <div class="bill-item-ops">
+              <el-button
+                type="info"
+                plain
+                size="mini"
+                icon="el-icon-edit-outline"
+                :loading="submitting"
+                v-hasPermi="['system:bill:edit']"
+                @click="openRemarkDialog(bill)"
+              >
+                备注
+              </el-button>
               <el-button
                 v-if="bill.status === 0"
                 type="warning"
@@ -457,7 +485,7 @@
                 标记已交票
               </el-button>
               <el-button
-                v-if="bill.status === 1"
+                v-if="bill.status === 1 && Number(bill.paidAmount || 0) <= 0"
                 type="warning"
                 plain
                 size="mini"
@@ -469,6 +497,30 @@
                 取消交票
               </el-button>
               <el-button
+                v-if="bill.status === 1 && Number(bill.paidAmount || 0) > 0"
+                type="danger"
+                plain
+                size="mini"
+                icon="el-icon-refresh-left"
+                :loading="submitting"
+                v-hasPermi="['system:bill:batchSettle']"
+                @click="handleSingleCancelPay(bill)"
+              >
+                重置打款
+              </el-button>
+              <el-button
+                v-if="bill.status === 1"
+                type="primary"
+                plain
+                size="mini"
+                icon="el-icon-coin"
+                :loading="submitting"
+                v-hasPermi="['system:bill:batchSettle']"
+                @click="openPartialPayDialog(bill)"
+              >
+                部分打款
+              </el-button>
+              <el-button
                 v-if="bill.status === 1"
                 type="success"
                 plain
@@ -477,7 +529,7 @@
                 v-hasPermi="['system:bill:batchSettle']"
                 @click="handleSinglePay(bill)"
               >
-                确认已打款
+                {{ Number(bill.paidAmount || 0) > 0 ? "结清尾款" : "确认已打款" }}
               </el-button>
               <el-button
                 v-if="bill.status === 2"
@@ -501,6 +553,98 @@
         </div>
       </div>
     </el-drawer>
+
+    <!-- 部分打款登记弹窗 -->
+    <el-dialog
+      title="部分打款登记"
+      :visible.sync="partialPayDialogOpen"
+      width="440px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <div v-if="partialPayBillTarget" class="partial-dialog-summary">
+        <div>票据总额：<b>{{ formatMoney(partialPayBillTarget.amount) }}</b></div>
+        <div>累计已打：<b class="text-success">{{ formatMoney(partialPayBillTarget.paidAmount || 0) }}</b></div>
+        <div>剩余待付：<b class="text-danger">{{ formatMoney(getBillRemainingAmount(partialPayBillTarget)) }}</b></div>
+      </div>
+      <el-form label-width="92px" size="small">
+        <el-form-item label="本次打款金额" required>
+          <el-input-number
+            v-model="partialPayForm.paidAmount"
+            :min="0.01"
+            :max="partialPayBillTarget ? getBillRemainingAmount(partialPayBillTarget) : 9999999"
+            :precision="2"
+            :step="100"
+            controls-position="right"
+            style="width: 210px;"
+          />
+          <el-button
+            v-if="partialPayBillTarget"
+            type="text"
+            size="mini"
+            style="margin-left: 8px;"
+            @click="partialPayForm.paidAmount = getBillRemainingAmount(partialPayBillTarget)"
+          >
+            填入余款
+          </el-button>
+        </el-form-item>
+        <el-form-item label="打款日期">
+          <el-date-picker
+            v-model="partialPayForm.paidTime"
+            type="date"
+            value-format="yyyy-MM-dd"
+            :clearable="false"
+            style="width: 210px;"
+          />
+        </el-form-item>
+        <el-form-item label="打款备注">
+          <el-input
+            v-model="partialPayForm.remark"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+            placeholder="例如：微信先转500，余款下周结（会自动记入备注记录）"
+          />
+        </el-form-item>
+      </el-form>
+      <div slot="footer" class="dialog-footer">
+        <el-button size="small" @click="partialPayDialogOpen = false">取 消</el-button>
+        <el-button type="primary" size="small" :loading="submitting" @click="submitPartialPay">
+          确认登记
+        </el-button>
+      </div>
+    </el-dialog>
+
+    <!-- 备注记录编辑弹窗 -->
+    <el-dialog
+      title="票据备注记录"
+      :visible.sync="remarkDialogOpen"
+      width="460px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <div v-if="remarkBillTarget" class="remark-dialog-head">
+        <span>{{ remarkBillTarget.ticketCount || 1 }} 张 · {{ formatMoney(remarkBillTarget.amount) }}</span>
+        <el-button type="text" size="mini" icon="el-icon-plus" @click="appendTodayToRemark">
+          追加今日日期
+        </el-button>
+      </div>
+      <el-input
+        v-model="remarkForm.remark"
+        type="textarea"
+        :rows="6"
+        maxlength="480"
+        show-word-limit
+        placeholder="记录对账说明、部分打款明细、催款跟进等备注信息"
+      />
+      <div slot="footer" class="dialog-footer">
+        <el-button size="small" @click="remarkDialogOpen = false">取 消</el-button>
+        <el-button type="primary" size="small" :loading="submitting" @click="submitRemark">
+          保存备注
+        </el-button>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -511,6 +655,8 @@ import {
   cancelDeliver,
   quickPayBill,
   cancelPayBill,
+  partialPayBill,
+  updateBillRemark,
 } from "@/api/system/bill";
 
 export default {
@@ -560,6 +706,18 @@ export default {
       activeCustomerId: null,
       activeMonth: null,
       actionDate: this.getTodayStr(),
+      partialPayDialogOpen: false,
+      partialPayBillTarget: null,
+      partialPayForm: {
+        paidAmount: undefined,
+        paidTime: this.getTodayStr(),
+        remark: "",
+      },
+      remarkDialogOpen: false,
+      remarkBillTarget: null,
+      remarkForm: {
+        remark: "",
+      },
     };
   },
   computed: {
@@ -870,6 +1028,93 @@ export default {
           this.submitting = false;
         });
     },
+    getBillRemainingAmount(bill) {
+      const total = Number((bill && bill.amount) || 0);
+      const paid = Number((bill && bill.paidAmount) || 0);
+      return Math.max(0, Math.round((total - paid) * 100) / 100);
+    },
+    getBillPaidPercent(bill) {
+      const total = Number((bill && bill.amount) || 0);
+      const paid = Number((bill && bill.paidAmount) || 0);
+      if (total <= 0) return 0;
+      return Math.min(100, Math.max(0, Math.round((paid / total) * 100)));
+    },
+    openPartialPayDialog(bill) {
+      this.partialPayBillTarget = bill;
+      this.partialPayForm = {
+        paidAmount: undefined,
+        paidTime: this.actionDate || this.getTodayStr(),
+        remark: "",
+      };
+      this.partialPayDialogOpen = true;
+    },
+    submitPartialPay() {
+      if (!this.partialPayBillTarget) return;
+      const amt = Number(this.partialPayForm.paidAmount || 0);
+      const remain = this.getBillRemainingAmount(this.partialPayBillTarget);
+      if (amt <= 0) {
+        this.$modal.msgWarning("请输入大于 0 的本次打款金额");
+        return;
+      }
+      if (amt > remain) {
+        this.$modal.msgWarning(`本次打款金额不能超过剩余待付金额（${this.formatMoney(remain)}）`);
+        return;
+      }
+      const id = this.partialPayBillTarget.id || this.partialPayBillTarget.receiptId;
+      this.submitting = true;
+      partialPayBill({
+        ids: [id],
+        paidAmount: amt,
+        paidTime: this.partialPayForm.paidTime || this.getTodayStr(),
+        remark: this.partialPayForm.remark || "",
+      })
+        .then((res) => {
+          if (res && res.code === 200) {
+            this.$modal.msgSuccess((res && res.msg) || "部分打款登记成功");
+            this.partialPayDialogOpen = false;
+            this.$emit("changed");
+            return this.loadOverview();
+          }
+          this.$modal.msgError((res && res.msg) || "部分打款登记失败");
+        })
+        .finally(() => {
+          this.submitting = false;
+        });
+    },
+    openRemarkDialog(bill) {
+      this.remarkBillTarget = bill;
+      this.remarkForm = {
+        remark: (bill && bill.remark) || "",
+      };
+      this.remarkDialogOpen = true;
+    },
+    appendTodayToRemark() {
+      const prefix = `${this.getTodayStr()} `;
+      this.remarkForm.remark = this.remarkForm.remark
+        ? `${this.remarkForm.remark.trimEnd()}\n${prefix}`
+        : prefix;
+    },
+    submitRemark() {
+      if (!this.remarkBillTarget) return;
+      const id = this.remarkBillTarget.id || this.remarkBillTarget.receiptId;
+      this.submitting = true;
+      updateBillRemark({
+        ids: [id],
+        remark: this.remarkForm.remark || "",
+      })
+        .then((res) => {
+          if (res && res.code === 200) {
+            this.$modal.msgSuccess("备注已保存");
+            this.remarkDialogOpen = false;
+            this.$emit("changed");
+            return this.loadOverview();
+          }
+          this.$modal.msgError((res && res.msg) || "保存备注失败");
+        })
+        .finally(() => {
+          this.submitting = false;
+        });
+    },
     formatMonthLabel(ym) {
       if (!ym || ym.indexOf("-") === -1) return ym || "";
       const [y, m] = ym.split("-");
@@ -914,6 +1159,9 @@ export default {
         const subCnt = (cell.unpaidCount || 0) + (cell.paidCount || 0);
         return `已交 ${subCnt}/${cell.totalCount}`;
       }
+      if (!cell.paidCount && Number(cell.paidAmount || 0) > 0) {
+        return "部分打款";
+      }
       return `已结 ${cell.paidCount || 0}/${cell.totalCount}`;
     },
     getCellSubLine(cell) {
@@ -942,6 +1190,9 @@ export default {
         return Math.round((subCnt / cell.totalCount) * 100);
       }
       if (cell.cellKind === "partial_pay") {
+        if (Number(cell.totalAmount || 0) > 0 && Number(cell.paidAmount || 0) > 0) {
+          return Math.min(100, Math.round((Number(cell.paidAmount) / Number(cell.totalAmount)) * 100));
+        }
         return Math.round(((cell.paidCount || 0) / cell.totalCount) * 100);
       }
       return null;
@@ -1589,17 +1840,69 @@ export default {
 
 .bill-item-remark {
   margin-top: 8px;
-  padding-top: 6px;
+  padding: 6px 8px;
+  background: #f5f7fa;
+  border-radius: 4px;
   border-top: 1px dashed #e4e7ed;
   font-size: 12px;
   color: #606266;
 }
 
+.remark-title {
+  font-weight: 600;
+  color: #606266;
+  margin-bottom: 2px;
+}
+
+.remark-body {
+  white-space: pre-line;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.bill-partial-bar {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #f0f7ff;
+  border: 1px solid #d9ecff;
+}
+
+.bill-partial-nums {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #606266;
+  margin-bottom: 4px;
+}
+
+.partial-dialog-summary {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  background: #f5f7fa;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #606266;
+}
+
+.remark-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+
 .bill-item-ops {
   margin-top: 8px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
 }
 
 .drawer-footer {

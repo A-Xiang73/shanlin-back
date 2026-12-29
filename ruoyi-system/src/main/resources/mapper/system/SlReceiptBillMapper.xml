@@ -204,6 +204,24 @@
             #{id}
         </foreach>
     </update>
+    <update id="updatePartialPay">
+        update sl_receipt_bill
+        set status = #{statusCode},
+            paid_amount = #{paidAmount},
+            paid_time = #{paidTime},
+            out_ticket_time = COALESCE(out_ticket_time, #{paidTime}),
+            remark = #{remark},
+            update_by = #{updateBy},
+            update_time = NOW()
+        where id = #{id}
+    </update>
+    <update id="updateBillRemark">
+        update sl_receipt_bill
+        set remark = #{remark},
+            update_by = #{updateBy},
+            update_time = NOW()
+        where id = #{id}
+    </update>
     <update id="resetToUnsettled">
         update sl_receipt_bill
         set status = 0,

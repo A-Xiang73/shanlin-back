@@ -239,6 +239,26 @@ public class SlReceiptBillController extends BaseController {
     }
 
     /**
+     * 部分打款登记（累加已打款金额，自动记录打款备注，达到总额自动结清）
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:batchSettle')")
+    @Log(title = "票据部分打款", businessType = BusinessType.UPDATE)
+    @PostMapping("/partialPay")
+    public AjaxResult partialPay(@RequestBody IdsReq req) {
+        return slReceiptBillService.partialPay(req);
+    }
+
+    /**
+     * 更新票据备注记录
+     */
+    @PreAuthorize("@ss.hasPermi('system:bill:edit')")
+    @Log(title = "更新票据备注", businessType = BusinessType.UPDATE)
+    @PostMapping("/updateRemark")
+    public AjaxResult updateRemark(@RequestBody IdsReq req) {
+        return slReceiptBillService.updateRemark(req);
+    }
+
+    /**
      * 导出商家月度票据总览 Excel
      */
     @PreAuthorize("@ss.hasPermi('system:bill:export')")

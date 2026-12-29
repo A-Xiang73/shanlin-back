@@ -771,7 +771,10 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
             return AjaxResult.error("未找到对应的票据记录");
         }
         Set<Long> targetIds = bills.stream()
-                .filter(b -> Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()))
+                .filter(b -> Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode())
+                        || (Objects.equals(b.getStatus(), BillStatus.SETTLING.getCode())
+                            && b.getPaidAmount() != null
+                            && b.getPaidAmount().compareTo(BigDecimal.ZERO) > 0))
                 .map(SlReceiptBill::getId)
                 .collect(Collectors.toSet());
         if (targetIds.isEmpty()) {
@@ -798,6 +801,101 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
             }
         }
         return AjaxResult.success("已取消确认打款 " + targetIds.size() + " 笔票据，已恢复为待打款状态");
+    }
+
+    @Override
+    @Transactional(rollbackFor = {Exception.class, RuntimeException.class})
+    public AjaxResult partialPay(IdsReq req) {
+        if (req == null || CollectionUtils.isEmpty(req.getIds())) {
+            return AjaxResult.error("请选择需要部分打款的票据");
+        }
+        if (req.getPaidAmount() == null || req.getPaidAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            return AjaxResult.error("请输入大于 0 的打款金额");
+        }
+        Long billId = req.getIds().get(0);
+        SlReceiptBill bill = slReceiptBillMapper.selectSlReceiptBillById(billId);
+        if (bill == null) {
+            return AjaxResult.error("未找到对应的票据记录");
+        }
+        if (Objects.equals(bill.getStatus(), BillStatus.SETTLED.getCode())) {
+            return AjaxResult.error("该票据已全部结清，无需重复打款");
+        }
+        BigDecimal totalAmt = bill.getAmount() == null ? BigDecimal.ZERO : scale2(bill.getAmount());
+        BigDecimal prevPaid = bill.getPaidAmount() == null ? BigDecimal.ZERO : scale2(bill.getPaidAmount());
+        BigDecimal addAmt = scale2(req.getPaidAmount());
+        BigDecimal remaining = scale2(totalAmt.subtract(prevPaid));
+        if (addAmt.compareTo(remaining) > 0) {
+            return AjaxResult.error("本次打款金额不能超过剩余待打款金额（¥" + remaining.toPlainString() + "）");
+        }
+        BigDecimal newPaid = scale2(prevPaid.add(addAmt));
+        boolean fullySettled = newPaid.compareTo(totalAmt) >= 0;
+        int newStatus = fullySettled ? BillStatus.SETTLED.getCode() : BillStatus.SETTLING.getCode();
+        LocalDate payDate = req.getPaidTime() != null ? req.getPaidTime() : LocalDate.now();
+
+        StringBuilder logEntry = new StringBuilder();
+        logEntry.append(payDate).append(fullySettled ? " 结清尾款 ¥" : " 部分打款 ¥").append(addAmt.toPlainString());
+        if (StringUtils.isNotBlank(req.getRemark())) {
+            logEntry.append("（").append(req.getRemark().trim()).append("）");
+        }
+        String mergedRemark = StringUtils.isNotBlank(bill.getRemark())
+                ? bill.getRemark().trim() + "\n" + logEntry
+                : logEntry.toString();
+        if (mergedRemark.length() > 490) {
+            mergedRemark = mergedRemark.substring(mergedRemark.length() - 490);
+        }
+
+        slReceiptBillMapper.updatePartialPay(
+                billId,
+                newStatus,
+                newPaid,
+                payDate,
+                mergedRemark,
+                String.valueOf(SecurityUtils.getUserId())
+        );
+
+        if (fullySettled) {
+            Set<Long> settledIdSet = Collections.singleton(billId);
+            BillRecordQueryParam recordParam = new BillRecordQueryParam();
+            recordParam.setStatusSet(Sets.newHashSet(BillStatus.SETTLING.getCode()));
+            List<SlReceiptSubmissionRecord> openRecords = slReceiptSubmissionRecordMapper.listParams(recordParam, null);
+            if (CollectionUtils.isNotEmpty(openRecords)) {
+                for (SlReceiptSubmissionRecord record : openRecords) {
+                    List<Long> recordBillIds = parseReceiptIds(record.getReceiptIds());
+                    if (CollectionUtils.isEmpty(recordBillIds) || recordBillIds.stream().noneMatch(settledIdSet::contains)) {
+                        continue;
+                    }
+                    List<SlReceiptBill> recordBills = slReceiptBillMapper.selectBatchByIds(recordBillIds);
+                    boolean allSettled = CollectionUtils.isNotEmpty(recordBills)
+                            && recordBills.stream().allMatch(b -> Objects.equals(b.getStatus(), BillStatus.SETTLED.getCode()));
+                    if (allSettled) {
+                        record.setStatus(BillStatus.SETTLED.getCode());
+                        slReceiptSubmissionRecordMapper.updateSlReceiptSubmissionRecord(record);
+                    }
+                }
+            }
+            return AjaxResult.success("已结清该笔票据（累计打款 ¥" + newPaid.toPlainString() + "）");
+        }
+        BigDecimal afterRemaining = scale2(totalAmt.subtract(newPaid));
+        return AjaxResult.success("已登记部分打款 ¥" + addAmt.toPlainString() + "，累计已打 ¥" + newPaid.toPlainString() + "，剩余待付 ¥" + afterRemaining.toPlainString());
+    }
+
+    @Override
+    @Transactional(rollbackFor = {Exception.class, RuntimeException.class})
+    public AjaxResult updateRemark(IdsReq req) {
+        if (req == null || CollectionUtils.isEmpty(req.getIds())) {
+            return AjaxResult.error("请选择需要修改备注的票据");
+        }
+        Long billId = req.getIds().get(0);
+        SlReceiptBill bill = slReceiptBillMapper.selectSlReceiptBillById(billId);
+        if (bill == null) {
+            return AjaxResult.error("未找到对应的票据记录");
+        }
+        String remark = req.getRemark() == null ? "" : req.getRemark().trim();
+        if (remark.length() > 490) {
+            remark = remark.substring(0, 490);
+        }
+        slReceiptBillMapper.updateBillRemark(billId, remark, String.valueOf(SecurityUtils.getUserId()));
+        return AjaxResult.success("备注已保存");
     }
 
     @Override
@@ -1084,6 +1182,7 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
         BigDecimal unpaidAmt = BigDecimal.ZERO;
         int paidCount = 0;
         BigDecimal paidAmt = BigDecimal.ZERO;
+        boolean hasPartialPaid = false;
 
         Set<String> outDates = new TreeSet<>(Comparator.reverseOrder());
         Set<String> paidDates = new TreeSet<>(Comparator.reverseOrder());
@@ -1106,8 +1205,16 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
                 unsubCount += cnt;
                 unsubAmt = unsubAmt.add(amt);
             } else if (st == BillStatus.SETTLING.getCode()) {
+                BigDecimal paidPart = (b.getPaidAmount() != null && b.getPaidAmount().compareTo(BigDecimal.ZERO) > 0)
+                        ? b.getPaidAmount().min(amt)
+                        : BigDecimal.ZERO;
+                BigDecimal remainPart = amt.subtract(paidPart);
+                if (paidPart.compareTo(BigDecimal.ZERO) > 0) {
+                    hasPartialPaid = true;
+                    paidAmt = paidAmt.add(paidPart);
+                }
                 unpaidCount += cnt;
-                unpaidAmt = unpaidAmt.add(amt);
+                unpaidAmt = unpaidAmt.add(remainPart);
             } else {
                 paidCount += cnt;
                 paidAmt = paidAmt.add(amt);
@@ -1135,14 +1242,14 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
 
         if (unsubCount == totalCount) {
             cell.setCellKind("unsubmitted");
-        } else if (unpaidCount == totalCount) {
-            cell.setCellKind("unpaid");
         } else if (paidCount == totalCount) {
             cell.setCellKind("paid");
         } else if (unsubCount > 0) {
             cell.setCellKind("partial_sub");
-        } else {
+        } else if (paidCount > 0 || hasPartialPaid) {
             cell.setCellKind("partial_pay");
+        } else {
+            cell.setCellKind("unpaid");
         }
         return cell;
     }

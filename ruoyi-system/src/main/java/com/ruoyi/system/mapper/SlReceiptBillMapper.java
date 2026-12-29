@@ -1,5 +1,6 @@
 package com.ruoyi.system.mapper;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
@@ -78,6 +79,10 @@ public interface SlReceiptBillMapper
     void updateSettledStatus(@Param("idsSets") Set<Long> idsSets, @Param("statusCode") int statusCode, @Param("paidTime") LocalDate paidTime);
 
     int cancelSettledStatus(@Param("idsSets") Set<Long> idsSets, @Param("statusCode") int statusCode, @Param("updateBy") String updateBy);
+
+    int updatePartialPay(@Param("id") Long id, @Param("statusCode") int statusCode, @Param("paidAmount") BigDecimal paidAmount, @Param("paidTime") LocalDate paidTime, @Param("remark") String remark, @Param("updateBy") String updateBy);
+
+    int updateBillRemark(@Param("id") Long id, @Param("remark") String remark, @Param("updateBy") String updateBy);
 
     int resetToUnsettled(@Param("idsSets") Set<Long> idsSets, @Param("updateBy") String updateBy);
 

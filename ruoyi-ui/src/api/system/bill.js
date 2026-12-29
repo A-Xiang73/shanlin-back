@@ -150,3 +150,21 @@ export function cancelPayBill(data) {
     data: data
   })
 }
+
+// 部分打款登记
+export function partialPayBill(data) {
+  return request({
+    url: '/system/bill/partialPay',
+    method: 'post',
+    data: data
+  })
+}
+
+// 更新票据备注记录
+export function updateBillRemark(data) {
+  return request({
+    url: '/system/bill/updateRemark',
+    method: 'post',
+    data: data
+  })
+}

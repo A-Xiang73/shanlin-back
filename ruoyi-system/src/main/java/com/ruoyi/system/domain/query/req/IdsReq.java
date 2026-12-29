@@ -1,5 +1,6 @@
 package com.ruoyi.system.domain.query.req;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -16,7 +17,10 @@ public class IdsReq {
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate paidTime;
 
-    /** 可选交票备注 */
+    /** 可选部分打款金额 */
+    private BigDecimal paidAmount;
+
+    /** 可选交票/打款备注 */
     private String remark;
 
     public List<Long> getIds() {
@@ -41,6 +45,14 @@ public class IdsReq {
 
     public void setPaidTime(LocalDate paidTime) {
         this.paidTime = paidTime;
+    }
+
+    public BigDecimal getPaidAmount() {
+        return paidAmount;
+    }
+
+    public void setPaidAmount(BigDecimal paidAmount) {
+        this.paidAmount = paidAmount;
     }
 
     public String getRemark() {
