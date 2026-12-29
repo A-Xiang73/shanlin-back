@@ -380,6 +380,18 @@
               一键确认已打款 ({{ formatShortMoney(activeCell.unpaidAmount) }})
             </el-button>
             <el-button
+              v-if="unpaidBills.length > 0"
+              type="warning"
+              plain
+              size="mini"
+              icon="el-icon-refresh-left"
+              :loading="submitting"
+              v-hasPermi="['system:bill:edit']"
+              @click="handleBatchCancelDeliverMonth"
+            >
+              一键取消交票 ({{ activeCell.unpaidCount }}张)
+            </el-button>
+            <el-button
               v-if="paidBills.length > 0"
               type="danger"
               plain
@@ -446,6 +458,18 @@
               </el-button>
               <el-button
                 v-if="bill.status === 1"
+                type="warning"
+                plain
+                size="mini"
+                icon="el-icon-refresh-left"
+                :loading="submitting"
+                v-hasPermi="['system:bill:edit']"
+                @click="handleSingleCancelDeliver(bill)"
+              >
+                取消交票
+              </el-button>
+              <el-button
+                v-if="bill.status === 1"
                 type="success"
                 plain
                 size="mini"
@@ -484,6 +508,7 @@
 import {
   getMerchantMonthlyOverview,
   batchDeliver,
+  cancelDeliver,
   quickPayBill,
   cancelPayBill,
 } from "@/api/system/bill";
@@ -742,6 +767,38 @@ export default {
             return this.loadOverview();
           }
           this.$modal.msgError((res && res.msg) || "交票失败");
+        })
+        .finally(() => {
+          this.submitting = false;
+        });
+    },
+    handleSingleCancelDeliver(bill) {
+      const id = bill.id || bill.receiptId;
+      this.$modal
+        .confirm(`确认取消该笔 ${bill.ticketCount || 1} 张票（${this.formatMoney(bill.amount)}）的交票状态？取消后将恢复为「未交票」并同步更新交票记录。`)
+        .then(() => this.execCancelDeliver([id]))
+        .catch(() => {});
+    },
+    handleBatchCancelDeliverMonth() {
+      const ids = this.unpaidBills.map((b) => b.id || b.receiptId);
+      if (ids.length === 0) return;
+      this.$modal
+        .confirm(
+          `确认取消【${this.activeRow.customerName}】${this.formatMonthLabel(this.activeMonth)} 全部 ${this.activeCell.unpaidCount} 张待打款票据（${this.formatMoney(this.activeCell.unpaidAmount)}）的交票状态？取消后将恢复为「未交票」并同步更新交票记录。`
+        )
+        .then(() => this.execCancelDeliver(ids))
+        .catch(() => {});
+    },
+    execCancelDeliver(ids) {
+      this.submitting = true;
+      return cancelDeliver({ ids })
+        .then((res) => {
+          if (res && res.code === 200) {
+            this.$modal.msgSuccess((res && res.msg) || "已取消交票，恢复为未交票状态");
+            this.$emit("changed");
+            return this.loadOverview();
+          }
+          this.$modal.msgError((res && res.msg) || "取消交票失败");
         })
         .finally(() => {
           this.submitting = false;
