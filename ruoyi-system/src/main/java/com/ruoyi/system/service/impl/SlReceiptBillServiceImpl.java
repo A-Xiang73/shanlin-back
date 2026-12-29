@@ -777,7 +777,7 @@ public class SlReceiptBillServiceImpl implements ISlReceiptBillService
         if (targetIds.isEmpty()) {
             return AjaxResult.error("所选票据均未打款，无需取消");
         }
-        slReceiptBillMapper.cancelSettledStatus(targetIds, BillStatus.SETTLING.getCode(), SecurityUtils.getUsername());
+        slReceiptBillMapper.cancelSettledStatus(targetIds, BillStatus.SETTLING.getCode(), String.valueOf(SecurityUtils.getUserId()));
 
         // 同步将包含这些票据的已结算交票记录恢复为待打款状态
         BillRecordQueryParam recordParam = new BillRecordQueryParam();
